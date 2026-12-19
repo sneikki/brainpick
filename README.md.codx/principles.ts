@@ -25,8 +25,8 @@ export const content = `## Principles
    unvalidated: henxels referees every write, from a git hook or from
    \`brain_write\` alike. Brainpick generates, henxels verifies.
 8. **One spec, many runtimes.** The compiled brain is a documented,
-   runtime-neutral format; pip and npm are native peers (no Python required
-   of Node users) kept honest by shared conformance fixtures.
+   runtime-neutral format; this fork ships the Python engine only, kept honest
+   by the shared conformance fixtures.
 9. **Agent-agnostic by birth.** MCP, CLI, and plain files play no favorites
    among harnesses. In this repo, AGENTS.md is the one agent-facing
    document; CLAUDE.md is just \`@AGENTS.md\`.

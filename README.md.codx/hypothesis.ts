@@ -85,12 +85,11 @@ export const validate = async () => {
   if (!/LightRAG/.test(adr)) {
     throw new Error('The sub-hypothesis cites the similarity-gap-detector ADR for dropping LightRAG, but the ADR no longer mentions it');
   }
-  // "No LLM extractor in the mix": neither engine may depend on lightrag, and
+  // "No LLM extractor in the mix": the engine may not depend on lightrag, and
   // the config must still treat the removed value as a fallback, not a backend.
   const pyproject = fs.readFileSync(path.join(root, 'packages', 'python', 'pyproject.toml'), 'utf-8');
-  const nodePkg = fs.readFileSync(path.join(root, 'packages', 'node', 'package.json'), 'utf-8');
-  if (/lightrag/i.test(pyproject) || /lightrag/i.test(nodePkg)) {
-    throw new Error('The sub-hypothesis says there is no LLM extractor in the mix, but an engine depends on lightrag');
+  if (/lightrag/i.test(pyproject)) {
+    throw new Error('The sub-hypothesis says there is no LLM extractor in the mix, but the engine depends on lightrag');
   }
   const t3 = fs.readFileSync(path.join(root, 'spec', '40-t3-kg.md'), 'utf-8');
   if (!/derived deterministically from\s+what the files already carry/.test(t3) || !/replaces the role\s+LLM extraction used to play/.test(t3)) {

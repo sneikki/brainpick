@@ -2,6 +2,7 @@
 import asyncio
 import json
 import re
+import socket
 import sys
 
 import pytest
@@ -62,9 +63,11 @@ async def _scenario(root):
             await session.initialize()
 
             tools = {t.name for t in (await session.list_tools()).tools}
+            # brain_contract is always exposed (spec/100); the sync verbs are not,
+            # because [serve] git defaults to off.
             assert tools == {
                 "brain_overview", "brain_search", "brain_read", "brain_neighbors",
-                "brain_write", "brain_show",
+                "brain_write", "brain_show", "brain_contract",
             }
 
             overview = await _call(session, "brain_overview", {})
@@ -109,6 +112,13 @@ async def _scenario(root):
 
 
 def test_mcp_stdio_roundtrip(kotiaurinko):
+    # brain_show now tries a real `brainpick serve` first (spec/95 follow-up) — pin
+    # it to a port nothing binds, so this doesn't depend on whatever else happens to
+    # be listening on the default :4747 on the machine running the suite.
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        free_port = probe.getsockname()[1]
+    (kotiaurinko / "brainpick.toml").write_text(f"[serve]\nport = {free_port}\n", encoding="utf-8")
     run_compile(kotiaurinko)
     _run_scenario(_scenario(kotiaurinko))
     text = (kotiaurinko / "uusi-kivi.md").read_text(encoding="utf-8")
@@ -258,7 +268,7 @@ async def _federated_scenario(aurinko, kirja, registry):
             overview = await _call(session, "brain_overview", {})
             assert [b["alias"] for b in overview["brains"]] == ["aurinko", "kirja"]
             assert overview["brains"][0]["here"] is True
-            assert overview["brains"][1]["role"] == "user"
+            assert overview["brains"][1]["role"] == "cortex"
             assert overview["bundle"] == "aurinko"
 
             search = await _call(session, "brain_search", {"situation": "the moon", "terms": ["kuu"], "mode": "keyword"})

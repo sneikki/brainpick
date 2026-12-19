@@ -64,20 +64,16 @@ export const validate = async () => {
     }
   }
 
-  // The brain-format layer is a real spec section and both engines hand off to
-  // the two named henxels templates when there is no bundle yet.
+  // The brain-format layer is a real spec section and the Python engine hands
+  // off to the two named henxels templates when there is no bundle yet.
   if (!fs.existsSync(path.join(root, 'spec', '85-brain-format.md'))) {
     throw new Error('The stack points at spec/85 but it does not exist');
   }
-  for (const engine of [
-    path.join(root, 'packages', 'python', 'src', 'brainpick', 'scaffold.py'),
-    path.join(root, 'packages', 'node', 'src', 'scaffold.ts'),
-  ]) {
-    const src = fs.readFileSync(engine, 'utf-8');
-    for (const template of ['okf-llm-wiki', 'brainpick-brain']) {
-      if (!src.includes(`--template ${template}`)) {
-        throw new Error(`The stack names the henxels template "${template}" but ${path.basename(engine)} never hands off to it`);
-      }
+  const scaffold = path.join(root, 'packages', 'python', 'src', 'brainpick', 'scaffold.py');
+  const src = fs.readFileSync(scaffold, 'utf-8');
+  for (const template of ['okf-llm-wiki', 'brainpick-brain']) {
+    if (!src.includes(`--template ${template}`)) {
+      throw new Error(`The stack names the henxels template "${template}" but ${path.basename(scaffold)} never hands off to it`);
     }
   }
 };
@@ -86,7 +82,7 @@ export const errorContent = `
 [Validation Failed] The "The stack" section drifted from reality.
 
 The diagram must list the five layers bottom-up (henxels at the bottom), spec/85
-must exist, and both engines' scaffold code must hand off to the henxels
+must exist, and the Python engine's scaffold code must hand off to the henxels
 templates the section names (okf-llm-wiki, brainpick-brain). Fix the code or
 the section in README.md.codx/theStack.ts.
 `;

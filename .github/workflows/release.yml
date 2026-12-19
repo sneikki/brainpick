@@ -1,10 +1,8 @@
 name: release
 
 # Publish v0.1+ to PyPI. Triggered by pushing a version tag (v0.1.0) or run
-# manually. The npm publish is parked (docs/reference/adr/pypi-first-release.md)
-# — restoring it is a git revert plus an NPM_TOKEN secret. Version lockstep is
-# still enforced (the Node engine stays a native peer in the repo), so a
-# half-bumped release cannot ship.
+# manually. Python is the sole published engine; check-versions.mjs verifies
+# pyproject.toml matches the release tag before building.
 #
 # The static demo brain deploys from its own workflow (pages.yml) — it fires
 # on the same v* tags, plus manually, without risking a package publish.
@@ -55,6 +53,8 @@ jobs:
         run: |
           node scripts/sync-ui.mjs
           node scripts/sync-skill.mjs
+          node scripts/sync-releases.mjs
+          node scripts/sync-ritual.mjs
       - uses: astral-sh/setup-uv@v5
       - name: build wheel + sdist
         working-directory: packages/python

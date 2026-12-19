@@ -201,14 +201,21 @@ class ServeState:
         # until an agent calls brain_show / POST /api/show.
         self.presentation_seq = 0
         self.presentation: dict | None = None
+        self.update: dict | None = None  # spec/80: the new-version notice, when one is known
+        self.whats_new: dict | None = None  # spec/80: the release-ledger notice, when one applies
         self.loop: asyncio.AbstractEventLoop | None = None
         self._subscribers: set[asyncio.Queue] = set()
+        # spec/70 Freshness: (mtime_ns, size) of the manifest behind the held
+        # artifacts, so a read-path adoption check costs one stat.
+        self._manifest_stamp: tuple[int, int] | None = None
 
     # -- loading -----------------------------------------------------------------
 
     def load(self) -> None:
         """Compile if stale (a serve is a compile), then hold the artifacts."""
         result = run_compile(self.root, config=self.config)
+        self.update = result.update
+        self.whats_new = result.whats_new
         if result.changed:
             self.apply_compile_result(result)
         else:
@@ -216,12 +223,60 @@ class ServeState:
 
     def reload_artifacts(self) -> None:
         bp = self.root / ".brainpick"
+        try:  # spec/70 Freshness: stamp BEFORE the read, so a compile racing this
+            stamp = (bp / "manifest.json").stat()  # load is re-adopted, never skipped
+            self._manifest_stamp = (stamp.st_mtime_ns, stamp.st_size)
+        except OSError:
+            self._manifest_stamp = None
         self.manifest = json.loads((bp / "manifest.json").read_text(encoding="utf-8"))
         self.graph = json.loads((bp / "t1" / "graph.json").read_text(encoding="utf-8"))
         lines = (bp / "t1" / "docs.jsonl").read_text(encoding="utf-8").splitlines()
         self.records = [json.loads(line) for line in lines if line]
         self.kg = load_kg(bp)  # None when no T3 export is present — query degrades
+        self.skills = self._load_skills(bp)
+        self.todos = self._load_todos(bp)
+        self.conventions = self._load_conventions(bp)
         self.seq = self.manifest["seq"]
+
+    @staticmethod
+    def _load_todos(bp: Path) -> list[dict]:
+        """t1/todos.json (spec/20) — absent (compiled before it existed) reads as
+        "no to-do lists"; the next compile writes it."""
+        path = bp / "t1" / "todos.json"
+        if not path.is_file():
+            return []
+        return json.loads(path.read_text(encoding="utf-8")).get("todos", [])
+
+    @staticmethod
+    def _load_conventions(bp: Path) -> list[dict]:
+        """t1/conventions.json (spec/20) — absent (compiled before it existed) reads
+        as "no conventions"; the next compile writes it."""
+        path = bp / "t1" / "conventions.json"
+        if not path.is_file():
+            return []
+        return json.loads(path.read_text(encoding="utf-8")).get("conventions", [])
+
+    @staticmethod
+    def _load_skills(bp: Path) -> list[dict]:
+        """t1/skills.json (spec/20) — an artifact compiled before it existed reads
+        as "no skills" rather than crashing the server; the next compile writes it."""
+        path = bp / "t1" / "skills.json"
+        if not path.is_file():
+            return []
+        return json.loads(path.read_text(encoding="utf-8")).get("skills", [])
+
+    def skill_for(self, path: str) -> dict | None:
+        """The brain_read `skill` block (spec/70) for a skill doc, None otherwise."""
+        skill = next((s for s in self.skills if s["path"] == path), None)
+        if skill is None:
+            return None
+        titles = {node["id"]: node["title"] for node in self.graph["nodes"]}
+        return {
+            "depends_on": [{"path": p, "title": titles.get(p, p)} for p in skill["depends_on"]],
+            "dependents": [{"path": s["path"], "title": s["title"]}
+                           for s in self.skills if path in s["depends_on"]],
+            "tools": [{"path": t, "exists": (self.root / t).is_file()} for t in skill["tools"]],
+        }
 
     # -- state transitions -------------------------------------------------------
 
@@ -234,6 +289,27 @@ class ServeState:
             self._emit_delta(result.delta)
         else:  # the very first compile has no old graph to diff — resync via snapshot
             self._fanout(("graph.snapshot", self.seq, _dumps({"graph": self.graph, "seq": self.seq})))
+
+    def adopt_external_compile(self) -> None:
+        """spec/70 Freshness: observe the artifacts on disk before a read.
+
+        The read path's guard in front of `rescan_from_manifest`. A brain is shared
+        memory — `git pull`, a CLI compile, another agent or another machine all
+        change the bundle from outside this process — so a held snapshot ages
+        silently and a stale read is indistinguishable from a correct one. Cheap by
+        design: an unchanged manifest costs one stat, so tools may call this every
+        time. Never compiles; the manifest is the handoff (a bundle whose sources
+        moved without a compile stays unseen, by design)."""
+        path = self.root / ".brainpick" / "manifest.json"
+        try:
+            stamp = path.stat()
+        except OSError:
+            return
+        fingerprint = (stamp.st_mtime_ns, stamp.st_size)
+        if fingerprint == self._manifest_stamp:
+            return
+        self._manifest_stamp = fingerprint
+        self.rescan_from_manifest()
 
     def rescan_from_manifest(self) -> None:
         """Adopt an out-of-process compile: diff the held graph against the new artifacts."""

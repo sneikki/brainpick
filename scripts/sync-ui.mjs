@@ -1,12 +1,8 @@
 #!/usr/bin/env node
 /**
- * Sync the built web UI into the engines' static dirs (release plumbing).
+ * Sync the built web UI into the Python engine's static dir (release plumbing).
  *
  * packages/webui/dist → packages/python/src/brainpick/_static
- *                     → packages/node/static        (once M2 exists)
- *
- * The dist is built once and shipped identically by both engines
- * (principle 8: one spec, many runtimes — and one UI).
  */
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -22,7 +18,6 @@ if (!existsSync(join(dist, 'index.html'))) {
 
 const targets = [
   join(repo, 'packages', 'python', 'src', 'brainpick', '_static'),
-  join(repo, 'packages', 'node', 'static'),
 ];
 
 for (const target of targets) {

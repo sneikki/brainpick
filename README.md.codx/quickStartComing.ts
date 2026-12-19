@@ -19,12 +19,21 @@ compiles the brain, and wires itself to it. Paste this to the agent:
 > compiles tier 1. If there is no bundle yet, it hands off to henxels:
 > \`uvx henxels init --template brainpick-brain\` for a brain (an agent's
 > memory in \`_brain/\`) or \`uvx henxels init --template okf-llm-wiki\` for a
-> plain wiki (\`_wiki/\`); then run \`brainpick init\` again. Then run \`brainpick integrate claude-code\` (or
-> \`opencode\`, or \`agents-md\`) to install the Agent Skill and print the
-> MCP snippet — wire it into the harness config. From then on, consult the
+> plain wiki (\`_wiki/\`); then run \`brainpick init\` again. Then run
+> \`brainpick integrate claude-code\` (or \`opencode\`, \`dsh\`, or \`agents-md\`)
+> to install the Agent Skill, print the MCP snippet — wire it into the harness
+> config — and install the brain ritual in AGENTS.md: pull and compile at
+> session start, consult the brain before answering, commit and push before
+> finishing. Register the bundle so a single entry fronts the whole brain:
+> \`brainpick register . --implant\`, plus \`brainpick register ~/brain
+> --cortex\` if I have a personal brain of my own. From then on, consult the
 > brain before grepping: \`brain_overview\` first, then \`brain_search\`,
 > \`brain_read\`, \`brain_neighbors\`. Finally commit the bundle and the
-> brainpick config.
+> brainpick config, and push.
+
+Already have a brain? \`brainpick whats-new\` prints what changed since it was
+last compiled and a numbered *Do next* — walk it top to bottom and the brain
+is current ([Upgrading a brain](https://github.com/benquemax/brainpick/blob/main/docs/upgrading.md)).
 
 No server appears anywhere in that flow: agents talk to \`brainpick mcp\`
 over stdio, spawned on demand by the harness itself. The read tools also
@@ -40,6 +49,7 @@ uv tool install ${FORK_GIT}
 # or: pipx install ${FORK_GIT}
 brainpick init                   # detect bundle + backends, write config, compile T1
 brainpick integrate claude-code  # Agent Skill + the MCP wiring snippet
+brainpick register . --implant   # plug this bundle in (--cortex for your own brain)
 brainpick search "anything"      # the brain answers from the terminal
 \`\`\`
 
@@ -90,17 +100,15 @@ every write. Nice to have, never required.
   terminal or a NAS? The same service runs headless as \`brainpickd start\`;
   \`BRAINPICK_NO_DEMO=1\` skips the demo seed.
 
-### Contributors: run the engines from a checkout
+### Contributors: run the engine from a checkout
 
-Both engines work straight from a clone — Python (the reference
-implementation, and the published package) and native Node, no Python
-required. The npm registry publish is
-[deliberately parked](https://github.com/sneikki/brainpick/blob/main/docs/reference/adr/pypi-first-release.md)
-until there is npm-side demand; the engine itself is a full native peer:
+This fork uses Python (\`packages/python\`) as its sole engine; \`packages/webui\`
+is the web UI and \`packages/desktop\` is a decoupled client spawning
+\`brainpick\`. The npm registry publish is
+[deliberately parked](https://github.com/sneikki/brainpick/blob/main/docs/reference/adr/pypi-first-release.md):
 
 \`\`\`bash
 cd packages/python && uv run brainpick serve --root ../../docs --open   # Python
-npm run build -w packages/node && node packages/node/dist/cli.js serve --root docs --open   # Node
 \`\`\`
 `;
 
@@ -156,7 +164,7 @@ export const validate = async () => {
     path.join(root, 'packages', 'python', 'src', 'brainpick', 'cli.py'),
     'utf-8',
   );
-  for (const flag of ['"serve"', '--root', '--open', '"init"', '"integrate"', '"mcp"', '"search"']) {
+  for (const flag of ['"serve"', '--root', '--open', '"init"', '"integrate"', '"mcp"', '"search"', '"register"']) {
     if (!cli.includes(flag)) {
       throw new Error(`Quick start documents ${flag} but the CLI source does not define it`);
     }
@@ -196,14 +204,6 @@ export const validate = async () => {
     );
   }
 
-  // Self-expiring: once the Node engine can serve, the quick start must show
-  // the npm-side dev path too.
-  const nodeServe = path.join(root, 'packages', 'node', 'src', 'serve');
-  if (fs.existsSync(nodeServe) && !content.includes('packages/node')) {
-    throw new Error(
-      'The Node engine serves now — add its dev quick start (node packages/node/dist/cli.js …)',
-    );
-  }
 };
 
 export const errorContent = `

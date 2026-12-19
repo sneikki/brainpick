@@ -6,6 +6,8 @@ import math
 import re
 from collections import Counter
 
+from brainpick.core.bundle import is_skill
+
 _TOKEN = re.compile(r"[^\W_]+", re.UNICODE)
 # An identifier is also a token of its own: a run of word tokens joined by single '-' or
 # '_' (SAI-PIPELESS-V, identity_authorized_bc_id) is emitted whole after its parts, so a
@@ -13,6 +15,7 @@ _TOKEN = re.compile(r"[^\W_]+", re.UNICODE)
 _COMPOUND = re.compile(r"[^\W_]+(?:[-_][^\W_]+)+", re.UNICODE)
 K1 = 1.2
 B = 0.75
+SKILL_BOOST = 1.2  # spec/50: a matching skill outranks prose that merely shares its words
 SNIPPET_WINDOW = 240
 # a column-0 list item opens a log entry (journal days, changelogs)
 _ENTRY_HEAD = re.compile(r"^\* ", re.MULTILINE)
@@ -31,6 +34,8 @@ my we us our you your he him his she her they them their what which who whom who
 where why how then than so if into onto over under about after before between while
 also just very can could will would shall should may might must
 """.split())
+STEM_MIN_TOKEN = 5  # spec/50: tokens this long also contribute a prefix "stem" term…
+STEM_LEN = 4        # …of this many characters — language-agnostic, no stemmer
 
 
 def tokenize(text: str) -> list[str]:
@@ -50,9 +55,27 @@ def query_tokens(query: str) -> list[str]:
     return [t for t in tokenize(query) if t not in STOPWORDS and t not in numeric_parts]
 
 
+def _with_stems(tokens: list[str]) -> list[str]:
+    terms: list[str] = []
+    for token in tokens:
+        terms.append(token)
+        # skip compounds so date-prefixed identifiers do not emit their leading digits as stems
+        if len(token) >= STEM_MIN_TOKEN and "-" not in token and "_" not in token:
+            terms.append(token[:STEM_LEN])
+    return terms
+
+
+def search_terms(text: str) -> list[str]:
+    """BM25 terms (spec/50): every token, and after each base token of STEM_MIN_TOKEN+
+    characters its STEM_LEN-character prefix, so `kahvia`/`kahvin`/`kahvi` share
+    `kahv` and an inflected query reaches its root without a per-language stemmer."""
+    return _with_stems(tokenize(text))
+
+
 def _searchable(record: dict, unit: str) -> str:
     title, description = record["title"], record["description"] or ""
-    return "\n".join([title, title, title, description, description, unit])
+    tags = " ".join(record.get("tags") or [])
+    return "\n".join([title, title, title, tags, tags, description, description, unit])
 
 
 def _units(record: dict) -> list[str]:
@@ -73,11 +96,11 @@ def search(records: list[dict], query: str, limit: int = 8) -> list[dict]:
         return []
 
     units: list[tuple[dict, str]] = [(r, u) for r in corpus for u in _units(r)]
-    term_freqs = [Counter(tokenize(_searchable(r, u))) for r, u in units]
+    term_freqs = [Counter(search_terms(_searchable(r, u))) for r, u in units]
     unit_lengths = [sum(tf.values()) for tf in term_freqs]
     avg_length = sum(unit_lengths) / len(unit_lengths) if units else 0.0
 
-    query_terms = query_tokens(query)
+    query_terms = _with_stems(query_tokens(query))
     if not query_terms or avg_length == 0:
         return []
 
@@ -94,6 +117,8 @@ def search(records: list[dict], query: str, limit: int = 8) -> list[dict]:
             score += idf * (tf[term] * (K1 + 1)) / (tf[term] + K1 * (1 - B + B * ul / avg_length))
         if score <= 0:
             continue
+        if is_skill(record.get("type")):
+            score *= SKILL_BOOST
         current = best.get(record["path"])
         if current is None or score > current["score"]:
             best[record["path"]] = {

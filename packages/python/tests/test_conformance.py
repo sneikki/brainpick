@@ -12,6 +12,7 @@ import pytest
 import yaml
 
 from brainpick.cli import main
+from brainpick.config import resolve_bundle
 from brainpick.compile.pipeline import check_fresh, run_compile
 from brainpick.compile.t1 import build_docs_records, render_report_block
 from brainpick.compile.t2 import build_chunks
@@ -135,9 +136,25 @@ def test_query(case, tmp_path):
     if case.get("embedder") == "mock":
         hits = _mock_query_hits(root, case)
     else:
-        records = build_docs_records(scan(root))
-        hits = search(records, case["query"], limit=case["limit"])
-    assert {h["path"] for h in hits} == set(case["expect_paths"])
+        _, config = resolve_bundle(root)  # honour [bundle] exclude (a brain's raw/)
+        records = build_docs_records(
+            scan(root, include=tuple(config.bundle.include), exclude=tuple(config.bundle.exclude)))
+        if "half_life" in case:  # spec/50 Half-life: the case carries its config and clock
+            from datetime import datetime
+
+            from brainpick.config import HalfLifeConfig
+
+            hl = HalfLifeConfig(default=case["half_life"].get("default", 0),
+                                folders=dict(case["half_life"].get("folders", {})))
+            now = datetime.fromisoformat(case["now"].replace("Z", "+00:00"))
+            hits = run_search(records, {}, case["query"], mode=case["mode"], limit=case["limit"],
+                              half_life=hl, now=now)["hits"]
+        else:
+            hits = search(records, case["query"], limit=case["limit"])
+    if case.get("expect_order"):
+        assert [h["path"] for h in hits] == list(case["expect_paths"])
+    else:
+        assert {h["path"] for h in hits} == set(case["expect_paths"])
 
 
 @pytest.mark.parametrize("case", _cases("federated-query"), ids=_case_ids("federated-query"))
@@ -169,7 +186,8 @@ def test_report_golden(case, tmp_path):
     bp = root / ".brainpick"
     graph = json.loads((bp / "t1" / "graph.json").read_text(encoding="utf-8"))
     tiers = json.loads((bp / "manifest.json").read_text(encoding="utf-8"))["tiers"]
-    actual = render_report_block(graph, tiers) + "\n"
+    skills = json.loads((bp / "t1" / "skills.json").read_text(encoding="utf-8"))
+    actual = render_report_block(graph, tiers, skills=skills) + "\n"
     expected = (EXPECTED / case["bundle"] / case["artifact"]).read_text(encoding="utf-8")
     assert actual == expected, f"{case['artifact']} drifted from golden"
 
@@ -288,3 +306,63 @@ def test_delta_scenario(case, tmp_path):
             raise AssertionError(f"unknown action {step['action']}")
         result = run_compile(root)
         assert result.delta == json.loads(expected_line), step["id"]
+
+
+@pytest.mark.parametrize("case", _cases("migrate"), ids=_case_ids("migrate"))
+def test_migrate_golden_tree(case, tmp_path):
+    """spec/85: `brainpick migrate --to N` is a deterministic rewrite of committed
+    bytes, so the whole resulting tree — every file's bytes AND the set of paths —
+    is held to a golden. The fixture ships its `.gitignore` as `gitignore`."""
+    from brainpick.migrate import migrate
+
+    root = _bundle_copy(tmp_path, case["bundle"])
+    (root / "gitignore").rename(root / ".gitignore")
+    before = _tree(root)
+    migrate(root, to=case["to"], today=case["today"], dry_run=True)
+    assert _tree(root) == before, "--dry-run must write nothing"
+    migrate(root, to=case["to"], today=case["today"])
+    (root / ".gitignore").rename(root / "gitignore")  # the golden ships it un-dotted too
+    expected = _tree(EXPECTED / case["bundle"] / case["expected_tree"])
+    assert _tree(root) == expected
+
+
+def _tree(root) -> dict:
+    return {p.relative_to(root).as_posix(): p.read_text(encoding="utf-8")
+            for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+@pytest.mark.parametrize("case", _cases("whats-new"), ids=_case_ids("whats-new"))
+def test_whats_new_notice(case):
+    """spec/80 *The release ledger*: the notice is a pure function of the fixture
+    ledger, the running version, the version that last compiled and the brain's
+    stamp — the exact object, or None."""
+    from brainpick.releases import load_ledger, whats_new
+
+    ledger = load_ledger(SPEC / "fixtures" / "releases" / case["ledger"])
+    assert whats_new(ledger, case["current"], case["since"], case["format"]) == case["expected"]
+
+
+@pytest.mark.parametrize("case", _cases("whats-new-text"), ids=_case_ids("whats-new-text"))
+def test_whats_new_text(case):
+    """spec/80: what `brainpick whats-new` prints — the shown releases and the
+    numbered Do next checklist in the order to do them — byte for byte."""
+    from brainpick.releases import load_ledger, render_whats_new
+
+    ledger = load_ledger(SPEC / "fixtures" / "releases" / case["ledger"])
+    text = render_whats_new(ledger, case["current"], case["since"], case["format"])
+    golden = SPEC / "fixtures" / "expected" / "releases" / case["expected_text"]
+    assert text == golden.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("case", _cases("ritual"), ids=_case_ids("ritual"))
+def test_ritual_block(case, tmp_path):
+    """spec/20 *The brain ritual block*: the block integrate installs is the golden,
+    and it lands directly below the report block in a marked AGENTS.md."""
+    from brainpick.integrate import _REPORT_PLACEHOLDER, install_ritual, render_ritual_block
+    from brainpick.compile.t1 import REPORT_END_MARKER
+
+    golden = SPEC / "fixtures" / "expected" / case["artifact"]
+    assert render_ritual_block() == golden.read_text(encoding="utf-8")
+    text = install_ritual("# A\n\n" + _REPORT_PLACEHOLDER + "\n")
+    assert text == "# A\n\n" + _REPORT_PLACEHOLDER + "\n\n" + golden.read_text(encoding="utf-8")
+    assert text.count(REPORT_END_MARKER) == 1

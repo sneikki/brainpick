@@ -3,7 +3,7 @@
  * own e2e-serve.test.ts. */
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -14,6 +14,7 @@ import { ensureDaemonToken } from "../src/daemonToken";
 import type { Env } from "../src/paths";
 import { createRegistryStore } from "../src/registry";
 import { Supervisor } from "../src/supervisor";
+import { engineEnv } from "./testEngine";
 
 const dirs: string[] = [];
 const servers: Array<() => Promise<void>> = [];
@@ -27,7 +28,11 @@ function isolatedEnv(): Env {
   const configDir = mkdtempSync(join(tmpdir(), "bp-desktop-api-config-"));
   const dataDir = mkdtempSync(join(tmpdir(), "bp-desktop-api-data-"));
   dirs.push(configDir, dataDir);
-  return { BRAINPICK_DAEMON_CONFIG_DIR: configDir, BRAINPICK_DAEMON_DATA_DIR: dataDir };
+  return {
+    ...engineEnv(),
+    BRAINPICK_DAEMON_CONFIG_DIR: configDir,
+    BRAINPICK_DAEMON_DATA_DIR: dataDir,
+  };
 }
 
 /** A minimal OKF-shaped bundle on disk, for POST /daemon/brains to compile. */
@@ -47,7 +52,7 @@ function makeBundle(): string {
   return dir;
 }
 
-async function startApi(env: Env, supervisor = new Supervisor()) {
+async function startApi(env: Env, supervisor = new Supervisor({ env })) {
   const registryStore = createRegistryStore(env);
   const app = createApi({ env, supervisor, registryStore });
   const server: Server = app.listen(0, "127.0.0.1");
@@ -169,7 +174,7 @@ test("POST /daemon/brains compiles a real local bundle and registers it", async 
   const env = isolatedEnv();
   const token = ensureDaemonToken(env);
   const bundle = makeBundle();
-  const { base, registryStore } = await startApi(env, new Supervisor({ command: () => ({ node: "true", cliPath: "" }) }));
+  const { base, registryStore } = await startApi(env, new Supervisor({ command: () => ({ command: "true", prefixArgs: [] }) }));
   const result = await call(base, "/daemon/brains", token, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -193,7 +198,7 @@ test("POST /daemon/brains hands a not-yet-OKF folder an agent prompt (tester-zer
   const dir = mkdtempSync(join(tmpdir(), "bp-desktop-plain-folder-"));
   dirs.push(dir);
   writeFileSync(join(dir, "notes.md"), "# Notes\n\nJust some notes.\n", "utf8");
-  const { base } = await startApi(env, new Supervisor({ command: () => ({ node: "true", cliPath: "" }) }));
+  const { base } = await startApi(env, new Supervisor({ command: () => ({ command: "true", prefixArgs: [] }) }));
   const result = await call(base, "/daemon/brains", token, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -216,7 +221,7 @@ test("POST /daemon/brains does not hang forever if `henxels check --all` hangs",
   writeFileSync(join(fakeHenxelsDir, "henxels"), "#!/bin/sh\nsleep 5\n", { mode: 0o755 });
   env["PATH"] = `${fakeHenxelsDir}:${process.env["PATH"] ?? ""}`;
 
-  const { base } = await startApi(env, new Supervisor({ command: () => ({ node: "true", cliPath: "" }) }));
+  const { base } = await startApi(env, new Supervisor({ command: () => ({ command: "true", prefixArgs: [] }) }));
   const started = Date.now();
   const result = await call(base, "/daemon/brains", token, {
     method: "POST",
@@ -232,7 +237,7 @@ test("POST /daemon/brains with enabled: false never starts a supervised process"
   const env = isolatedEnv();
   const token = ensureDaemonToken(env);
   const bundle = makeBundle();
-  const supervisor = new Supervisor({ command: () => ({ node: "true", cliPath: "" }) });
+  const supervisor = new Supervisor({ command: () => ({ command: "true", prefixArgs: [] }) });
   const { base } = await startApi(env, supervisor);
   const result = await call(base, "/daemon/brains", token, {
     method: "POST",
@@ -246,7 +251,7 @@ test("DELETE /daemon/brains/:id removes it and 404s on an unknown id", async () 
   const env = isolatedEnv();
   const token = ensureDaemonToken(env);
   const bundle = makeBundle();
-  const { base, registryStore } = await startApi(env, new Supervisor({ command: () => ({ node: "true", cliPath: "" }) }));
+  const { base, registryStore } = await startApi(env, new Supervisor({ command: () => ({ command: "true", prefixArgs: [] }) }));
   const created = await call(base, "/daemon/brains", token, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -276,7 +281,7 @@ test("GET /daemon/brains/:id/status reports process_status and the MCP snippet e
   const env = isolatedEnv();
   const token = ensureDaemonToken(env);
   const bundle = makeBundle();
-  const { base } = await startApi(env, new Supervisor({ command: () => ({ node: "true", cliPath: "" }) }));
+  const { base } = await startApi(env, new Supervisor({ command: () => ({ command: "true", prefixArgs: [] }) }));
   const created = await call(base, "/daemon/brains", token, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -299,7 +304,7 @@ test("a LAN-bound brain's status advertises the configured host and carries a be
   const env = { ...isolatedEnv(), BRAINPICK_DAEMON_ADVERTISE_HOST: "203.0.113.5" };
   const token = ensureDaemonToken(env);
   const bundle = makeBundle();
-  const { base } = await startApi(env, new Supervisor({ command: () => ({ node: "true", cliPath: "" }) }));
+  const { base } = await startApi(env, new Supervisor({ command: () => ({ command: "true", prefixArgs: [] }) }));
   const created = await call(base, "/daemon/brains", token, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -320,7 +325,7 @@ test("a LAN-bound brain's token is stable across repeated status calls", async (
   const env = { ...isolatedEnv(), BRAINPICK_DAEMON_ADVERTISE_HOST: "203.0.113.5" };
   const token = ensureDaemonToken(env);
   const bundle = makeBundle();
-  const { base } = await startApi(env, new Supervisor({ command: () => ({ node: "true", cliPath: "" }) }));
+  const { base } = await startApi(env, new Supervisor({ command: () => ({ command: "true", prefixArgs: [] }) }));
   const created = await call(base, "/daemon/brains", token, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -337,7 +342,7 @@ test("a brain the Supervisor actually runs answers its own /api/status through t
   const env = isolatedEnv();
   const token = ensureDaemonToken(env);
   const bundle = makeBundle();
-  const supervisor = new Supervisor(); // real engine command (resolveEngineCommand default)
+  const supervisor = new Supervisor({ env }); // real engine command (resolveEngineCommand default)
   const { base } = await startApi(env, supervisor);
   const created = await call(base, "/daemon/brains", token, {
     method: "POST",
@@ -365,7 +370,7 @@ test("a LAN-bound brain the Supervisor actually runs still answers through the d
   const env = isolatedEnv();
   const token = ensureDaemonToken(env);
   const bundle = makeBundle();
-  const supervisor = new Supervisor(); // real engine command (resolveEngineCommand default)
+  const supervisor = new Supervisor({ env }); // real engine command (resolveEngineCommand default)
   const { base } = await startApi(env, supervisor);
   const created = await call(base, "/daemon/brains", token, {
     method: "POST",
@@ -436,7 +441,7 @@ test("the minted id from POST /daemon/keys can register the brain via POST /daem
   const env = isolatedEnv();
   const token = ensureDaemonToken(env);
   const bundle = makeBundle();
-  const { base } = await startApi(env, new Supervisor({ command: () => ({ node: "true", cliPath: "" }) }));
+  const { base } = await startApi(env, new Supervisor({ command: () => ({ command: "true", prefixArgs: [] }) }));
 
   const key = await call(base, "/daemon/keys", token, {
     method: "POST",
@@ -474,7 +479,7 @@ test("re-adding the same repo is idempotent: 409 with the EXISTING brain, no new
   const env = isolatedEnv();
   const token = ensureDaemonToken(env);
   const bundle = makeBundle();
-  const { base } = await startApi(env, new Supervisor({ command: () => ({ node: "true", cliPath: "" }) }));
+  const { base } = await startApi(env, new Supervisor({ command: () => ({ command: "true", prefixArgs: [] }) }));
 
   const first = await call(base, "/daemon/brains", token, {
     method: "POST",
@@ -503,7 +508,7 @@ test("concurrent adds of DIFFERENT repos both survive (no lost registry updates)
   const token = ensureDaemonToken(env);
   const a = makeBundle();
   const b = makeBundle();
-  const { base } = await startApi(env, new Supervisor({ command: () => ({ node: "true", cliPath: "" }) }));
+  const { base } = await startApi(env, new Supervisor({ command: () => ({ command: "true", prefixArgs: [] }) }));
 
   // Fire both adds in the same tick: before the fix, both handlers captured
   // the same pre-compile registry snapshot and the second set() clobbered the
@@ -524,4 +529,23 @@ test("concurrent adds of DIFFERENT repos both survive (no lost registry updates)
   expect(rb.status).toBe(201);
   const list = await call(base, "/daemon/brains", token);
   expect(list.body.brains.length).toBe(2);
+});
+
+test("POST /daemon/brains compiles a subdirectory bundle declared in brainpick.toml even with stripped PATH", async () => {
+  const env: Env = { ...isolatedEnv(), PATH: "" };
+  const token = ensureDaemonToken(env);
+  const repo = mkdtempSync(join(tmpdir(), "bp-desktop-api-subdir-"));
+  dirs.push(repo);
+  writeFileSync(join(repo, "brainpick.toml"), '[bundle]\nroot = "docs"\n', "utf8");
+  mkdirSync(join(repo, "docs"), { recursive: true });
+  writeFileSync(join(repo, "docs", "index.md"), '---\nokf_version: "0.1"\n---\n\n# Index\n', "utf8");
+
+  const { base } = await startApi(env, new Supervisor({ env, command: () => ({ command: "true", prefixArgs: [] }) }));
+  const result = await call(base, "/daemon/brains", token, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ repo, enabled: false }),
+  });
+  expect(result.status).toBe(201);
+  expect(result.body.compiled.docs).toBe(1);
 });

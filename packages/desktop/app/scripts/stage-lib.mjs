@@ -95,8 +95,8 @@ export function shouldPruneOnnxProvider(filename) {
  * binaries nest under. THIRD FLIGHT's real Ubuntu root cause: the prune
  * used to hardcode "napi-v3" (this repo's top-level onnxruntime-node copy),
  * so it silently no-op'd on any NESTED copy shipping a different N-API
- * version — exactly what happened: packages/node's own
- * `@huggingface/transformers` pins onnxruntime-node 1.24.3, which ships
+ * version — exactly what happened when a nested
+ * `@huggingface/transformers` pinned onnxruntime-node 1.24.3, which ships
  * napi-v6, and linuxdeploy died on an unpruned TensorRT lib inside it. */
 export function isNapiVersionDir(name) {
   return /^napi-v\d+$/.test(name);

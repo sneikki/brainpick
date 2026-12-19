@@ -4,7 +4,7 @@ about: concept
 title: "CLI reference"
 description: "Every brainpick subcommand and its flags, derived from the argparse CLI — compile and serve, the read mirrors, writes, presentations, onboarding and auth."
 tags: [cli, spec]
-timestamp: 2026-09-11T08:00:32Z
+timestamp: 2026-12-19T21:30:00Z
 ---
 
 # CLI reference
@@ -28,6 +28,7 @@ the read tools in the terminal, present live, onboard, and manage auth.
 - [brainpick read](reference/cli/read.md) — read one doc, forgivingly resolved.
 - [brainpick neighbors](reference/cli/neighbors.md) — walk the link graph around a doc.
 - [brainpick show](reference/cli/show.md) — present a subgraph live in every open UI.
+- [brainpick skill](reference/cli/skill.md) — list a brain's skills, or scaffold a compliant new one.
 
 ## Onboard, integrate, diagnose
 
@@ -35,6 +36,13 @@ the read tools in the terminal, present live, onboard, and manage auth.
 - [brainpick integrate](reference/cli/integrate.md) — install brainpick into an agent harness.
 - [brainpick recall](reference/cli/recall.md) — the prompt hook: matching memories into the agent's context, once per session.
 - [brainpick doctor](reference/cli/doctor.md) — diagnose config, bundle, artifacts, backends and UI.
+
+## Keep up with the engine
+
+- [brainpick whats-new](reference/cli/whats-new.md) — what changed since this brain was last compiled, and what to do about it.
+- [brainpick migrate](reference/cli/migrate.md) — rewrite a brain to a newer brain format; `--dry-run` previews.
+
+The whole upgrade, as one walk: [Upgrading a brain](upgrading.md).
 
 ## Authentication
 

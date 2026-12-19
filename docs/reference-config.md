@@ -4,7 +4,7 @@ about: concept
 title: "Configuration reference"
 description: "Every brainpick.toml key with its default, type and allowed values, derived from config.py and the config spec — plus layering, env overrides and the auth file."
 tags: [config, spec]
-timestamp: 2026-09-07T11:30:00Z
+timestamp: 2026-09-13T12:30:00Z
 ---
 
 # Configuration reference
@@ -48,6 +48,11 @@ Pages are named by their dotted TOML path.
 - [similarity_gaps.threshold](reference/config/similarity-gaps-threshold.md)
 - [similarity_gaps.max_pairs](reference/config/similarity-gaps-max-pairs.md)
 
+## half_life
+
+- [half_life.default](reference/config/half-life-default.md)
+- [half_life.folders](reference/config/half-life-folders.md)
+
 ## serve
 
 - [serve.host](reference/config/serve-host.md)
@@ -66,6 +71,10 @@ Pages are named by their dotted TOML path.
 ## validate
 
 - [validate.henxels](reference/config/validate-henxels.md)
+
+## update
+
+- [update.check](reference/config/update-check.md)
 
 ## brain
 

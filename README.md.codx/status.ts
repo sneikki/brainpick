@@ -9,10 +9,9 @@ for early testers. The vision is committed in
 [\`_vision.md\`](https://github.com/sneikki/brainpick/blob/main/_vision.md);
 the milestones (Ensilento → Kaksoisveto → Hologrammi) landed. Upstream's
 \`brainpick\` pip package is [published on PyPI](https://pypi.org/project/brainpick/)
-as of v0.1; this fork publishes nothing yet and installs from git. The npm
-publish is
-[parked by ADR](https://github.com/sneikki/brainpick/blob/main/docs/reference/adr/pypi-first-release.md);
-the Node engine ships in-repo as a native peer until npm-side demand shows up.
+as of v0.1; this fork publishes nothing yet and installs from git. The npm publish is
+[parked by ADR](https://github.com/sneikki/brainpick/blob/main/docs/reference/adr/pypi-first-release.md),
+and this fork removed the Node engine — Python is the sole engine here.
 `;
 
 export const validate = async () => {

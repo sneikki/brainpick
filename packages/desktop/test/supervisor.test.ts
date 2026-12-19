@@ -66,7 +66,7 @@ async function waitFor(predicate: () => boolean, timeoutMs = 2000): Promise<void
 }
 
 test("start spawns a process and status reports running", async () => {
-  const supervisor = new Supervisor({ command: () => ({ node: process.execPath, cliPath: longRunningScript() }) });
+  const supervisor = new Supervisor({ command: () => ({ command: process.execPath, prefixArgs: [longRunningScript()] }) });
   supervisor.start(brain("a"));
   await waitFor(() => supervisor.status("a") === "running");
   expect(supervisor.status("a")).toBe("running");
@@ -77,7 +77,7 @@ test("start is idempotent — calling it twice does not spawn a second process",
   const spawnCalls: number[] = [];
   const script = longRunningScript();
   const supervisor = new Supervisor({
-    command: () => ({ node: process.execPath, cliPath: script }),
+    command: () => ({ command: process.execPath, prefixArgs: [script] }),
     onSpawn: () => spawnCalls.push(1),
   });
   supervisor.start(brain("a"));
@@ -88,7 +88,7 @@ test("start is idempotent — calling it twice does not spawn a second process",
 });
 
 test("stop kills the process and status reports stopped, no restart follows", async () => {
-  const supervisor = new Supervisor({ command: () => ({ node: process.execPath, cliPath: longRunningScript() }) });
+  const supervisor = new Supervisor({ command: () => ({ command: process.execPath, prefixArgs: [longRunningScript()] }) });
   supervisor.start(brain("a"));
   await waitFor(() => supervisor.status("a") === "running");
   supervisor.stop("a");
@@ -101,7 +101,7 @@ test("a crash triggers a restart after the (tiny, test-configured) backoff", asy
   const script = exitingScript(1);
   let spawns = 0;
   const supervisor = new Supervisor({
-    command: () => ({ node: process.execPath, cliPath: script }),
+    command: () => ({ command: process.execPath, prefixArgs: [script] }),
     backoffMs: [5, 5, 5],
     onSpawn: () => spawns++,
   });
@@ -114,7 +114,7 @@ test("a crash triggers a restart after the (tiny, test-configured) backoff", asy
 test("gives up after exhausting the bounded backoff schedule — crashed, not an infinite loop", async () => {
   const script = exitingScript(1);
   const supervisor = new Supervisor({
-    command: () => ({ node: process.execPath, cliPath: script }),
+    command: () => ({ command: process.execPath, prefixArgs: [script] }),
     backoffMs: [1, 1], // only two retries allowed
   });
   supervisor.start(brain("a"));
@@ -133,7 +133,7 @@ test("stop on an unmanaged id is a harmless no-op", () => {
 });
 
 test("stopAll stops every managed brain", async () => {
-  const supervisor = new Supervisor({ command: () => ({ node: process.execPath, cliPath: longRunningScript() }) });
+  const supervisor = new Supervisor({ command: () => ({ command: process.execPath, prefixArgs: [longRunningScript()] }) });
   supervisor.start(brain("a", { port: 1 }));
   supervisor.start(brain("b", { port: 2 }));
   await waitFor(() => supervisor.status("a") === "running" && supervisor.status("b") === "running");
@@ -143,7 +143,7 @@ test("stopAll stops every managed brain", async () => {
 
 test("the brain's host is passed through to serve as --host", async () => {
   const { script, argvFile } = argvRecordingScript();
-  const supervisor = new Supervisor({ command: () => ({ node: process.execPath, cliPath: script }) });
+  const supervisor = new Supervisor({ command: () => ({ command: process.execPath, prefixArgs: [script] }) });
   supervisor.start({ id: "a", repo: "/nowhere", bundle_path: "", port: 1, enabled: true, host: "0.0.0.0" });
   await waitFor(() => supervisor.status("a") === "running");
   await waitFor(() => existsSync(argvFile));
@@ -155,7 +155,7 @@ test("the brain's host is passed through to serve as --host", async () => {
 
 test("reconcile stops every brain whose registry entry is gone", async () => {
   const script = longRunningScript();
-  const supervisor = new Supervisor({ command: () => ({ node: process.execPath, cliPath: script }) });
+  const supervisor = new Supervisor({ command: () => ({ command: process.execPath, prefixArgs: [script] }) });
   supervisor.start(brain("kept"));
   supervisor.start(brain("orphan"));
   await waitFor(() => supervisor.status("kept") === "running" && supervisor.status("orphan") === "running");
@@ -166,4 +166,46 @@ test("reconcile stops every brain whose registry entry is gone", async () => {
   expect(supervisor.status("orphan")).toBe("stopped");
   expect(supervisor.status("kept")).toBe("running");
   await supervisor.stop("kept");
+});
+
+test("missing engine binary emits ENOENT cleanly through backoff to crashed without double-triggering", async () => {
+  let spawns = 0;
+  const stderr: string[] = [];
+  const supervisor = new Supervisor({
+    command: () => ({ command: "/no/such/brainpick-binary-for-test", prefixArgs: [] }),
+    backoffMs: [5, 5],
+    onSpawn: () => spawns++,
+    onLog: (_id, stream, chunk) => {
+      if (stream === "stderr") stderr.push(chunk);
+    },
+  });
+  supervisor.start(brain("missing"));
+  await waitFor(() => supervisor.status("missing") === "crashed", 3000);
+  // Wait briefly to confirm no stray duplicate timer fires after settling.
+  await new Promise((r) => setTimeout(r, 50));
+  expect(supervisor.status("missing")).toBe("crashed");
+  expect(spawns).toBe(3); // 1 initial attempt + 2 backoff retries
+  expect(stderr.join("")).toMatch(/ENOENT/);
+  await supervisor.stop("missing");
+  expect(supervisor.status("missing")).toBe("stopped");
+});
+
+test("Supervisor forwards its configured env to the spawned child process", async () => {
+  const dir = scriptDir();
+  const script = join(dir, "env.js");
+  const envFile = join(dir, "env.json");
+  writeFileSync(
+    script,
+    `require("node:fs").writeFileSync(${JSON.stringify(envFile)}, JSON.stringify(process.env.BRAINPICK_SUPERVISOR_TEST ?? null));\n` +
+      "setInterval(() => {}, 1000);\n",
+    "utf8",
+  );
+  const supervisor = new Supervisor({
+    env: { BRAINPICK_SUPERVISOR_TEST: "forwarded-value" },
+    command: () => ({ command: process.execPath, prefixArgs: [script] }),
+  });
+  supervisor.start(brain("env-check"));
+  await waitFor(() => existsSync(envFile), 3000);
+  expect(JSON.parse(readFileSync(envFile, "utf8"))).toBe("forwarded-value");
+  await supervisor.stop("env-check");
 });

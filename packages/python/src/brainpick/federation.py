@@ -24,9 +24,26 @@ else:  # pragma: no cover - exercised only on 3.10
 from brainpick.compile.pipeline import _atomic_write
 
 RESERVED_ALIASES = ("all", "here", "me")
+CORTEX = "cortex"       # the agent's own brain — at most one per set (spec/75)
+IMPLANT = "implant"     # an attached repository bundle — any number
+_LEGACY_CORTEX = "user"  # the former name of "cortex"; still read, never written
+READ_WRITE = "read-write"  # access (spec/105): this mount may push — the default, never written
+READ_ONLY = "read-only"    # this mount is a mirror: writes redirect, fixes go upstream as proposals
+
+
+def normalize_access(value: str | None) -> str:
+    """The registry `access` key: absent or unknown reads as read-write (spec/105)."""
+    return READ_ONLY if value == READ_ONLY else READ_WRITE
+
+
+def is_cortex(role: str | None) -> bool:
+    """True for the cortex role, including its deprecated spelling `user` (spec/75)."""
+    return role in (CORTEX, _LEGACY_CORTEX)
+
+
 _SLUG = re.compile(r"[^a-z0-9]+")
 _QUALIFIED = re.compile(r"^([a-z0-9][a-z0-9-]*):(.+)$")
-_KEY_ORDER = ("id", "repo", "bundle_path", "port", "enabled", "host", "alias", "role")
+_KEY_ORDER = ("id", "repo", "bundle_path", "port", "enabled", "host", "alias", "role", "access")
 DEFAULT_PORT_BASE = 4750  # mirrors the daemon's registry (packages/desktop)
 DEFAULT_HOST = "127.0.0.1"
 
@@ -193,8 +210,7 @@ def entry_paths(entry: dict, env: dict | None = None) -> tuple[Path, Path] | Non
     directly, a remote one from its daemon clone — None when that clone does not
     exist (federation never clones). The config root is where the governing
     brainpick.toml lives (spec/80): the bundle itself, or a repo root above it."""
-    repo = entry["repo"]
-    base = Path(repo).expanduser() if is_local_repo(repo) else data_dir(env) / "brains" / entry["id"]
+    base = _entry_base(entry, env)
     root = base / entry["bundle_path"] if entry.get("bundle_path") else base
     if not root.is_dir():
         return None
@@ -208,6 +224,13 @@ def entry_root(entry: dict, env: dict | None = None) -> Path | None:
     return None if paths is None else paths[1]
 
 
+def _entry_base(entry: dict, env: dict | None = None) -> Path:
+    """The repo (or daemon clone) a registry entry points at — where its
+    brainpick.toml lives, one level above a `bundle_path` bundle."""
+    repo = entry["repo"]
+    return Path(repo).expanduser() if is_local_repo(repo) else data_dir(env) / "brains" / entry["id"]
+
+
 def _split_root(root: Path) -> tuple[str, str]:
     """(repo, bundle_path) for a local bundle — the git repo above it when there is
     one, so the registry entry matches what the daemon would write."""
@@ -219,16 +242,24 @@ def _split_root(root: Path) -> tuple[str, str]:
     return str(repo), root.relative_to(repo).as_posix()
 
 
-def _bundle_id(root: Path) -> str:
+def _bundle_id(config_root: Path) -> str:
+    """`[bundle] id` from the config that governs the bundle — at the repo, not
+    the bundle, when they differ — else a fresh id."""
     from brainpick.config import generate_bundle_id, load_config
 
-    return load_config(root).bundle.id or generate_bundle_id()
+    return load_config(config_root).bundle.id or generate_bundle_id()
 
 
 def register_brain(root: str | Path, path: str | Path | None = None, alias: str | None = None,
-                   user: bool = False) -> dict:
+                   user: bool = False, role: str | None = None,
+                   access: str | None = None) -> dict:
     """Add the bundle at `root` to the registry (or update its entry in place when the
-    same root is already registered). Returns the entry written."""
+    same root is already registered). Returns the entry written.
+
+    `role` is "cortex" (at most one in a registry — the newest claim wins) or
+    "implant" (any number). `user=True` is the deprecated spelling of
+    role="cortex" (spec/75). `access` is "read-only" (this mount may not push —
+    spec/105) or "read-write" (the default; clears the key)."""
     root = Path(root).resolve()
     entries = load_registry(path)
     repo, bundle_path = _split_root(root)
@@ -238,16 +269,24 @@ def register_brain(root: str | Path, path: str | Path | None = None, alias: str 
     while port in used_ports:
         port += 1
     entry = dict(existing) if existing else {
-        "id": _bundle_id(root), "repo": repo, "bundle_path": bundle_path, "port": port,
+        "id": _bundle_id(config_root_of(root)), "repo": repo, "bundle_path": bundle_path, "port": port,
         "enabled": True, "host": DEFAULT_HOST,
     }
     if alias:
         entry["alias"] = slugify_alias(alias)
-    if user:
-        entry["role"] = "user"
-        for other in entries:
-            if other is not existing and other.get("role") == "user":
-                other.pop("role")  # one personal brain — the newest claim wins
+    if user and role is None:
+        role = CORTEX  # --user is the deprecated spelling of --cortex
+    if role is not None:
+        entry["role"] = role
+        if role == CORTEX:
+            for other in entries:
+                if other is not existing and is_cortex(other.get("role")):
+                    other.pop("role")  # one cortex — the newest claim wins
+    if access is not None:
+        if normalize_access(access) == READ_ONLY:
+            entry["access"] = READ_ONLY
+        else:
+            entry.pop("access", None)  # the default is not written
     if existing is None:
         entries.append(entry)
     else:
@@ -264,6 +303,20 @@ def unregister_brain(root: str | Path, path: str | Path | None = None) -> bool:
         return False
     save_registry(kept, path)
     return True
+
+
+def brain_link_for(brain, rel: str) -> str | None:
+    """The spec/85 cross-brain link to `rel` in `brain` — slug-then-id — or None when
+    the brain has no [bundle] id to be addressed by (spec/105)."""
+    from brainpick.config import load_config
+
+    try:
+        bundle_id = load_config(brain.config_root or brain.root).bundle.id
+    except Exception:  # noqa: BLE001 — no link is better than a wrong one
+        return None
+    if not bundle_id:
+        return None
+    return f"brain://{brain.alias}-{bundle_id}/{rel.lstrip('/')}"
 
 
 # -- the brain set ---------------------------------------------------------------------
@@ -289,11 +342,27 @@ def config_root_of(bundle: Path, env: dict | None = None) -> Path:
 
 
 def discover_here(cwd: str | Path) -> Path | None:
-    """The nearest ancestor-or-self of cwd that is a bundle root (spec/75)."""
+    """The nearest ancestor-or-self of cwd that is a bundle root (spec/75) — the
+    BUNDLE a repo-root brainpick.toml governs, not the repo: a config with
+    `[bundle] root = "_brain"` marks the repo as a config root, and taking it as
+    the bundle compiled every .md in the repo as a second brain."""
+    found = discover_here_with_config(cwd)
+    return found[0] if found else None
+
+
+def discover_here_with_config(cwd: str | Path, env: dict | None = None) -> tuple[Path, Path] | None:
+    """(bundle root, config root) for `here`, or None. The config root is where
+    brainpick.toml lives; it equals the bundle root unless [bundle] root points
+    below it."""
+    from brainpick.config import resolve_bundle
+
     path = Path(cwd).resolve()
     for candidate in (path, *path.parents):
-        if is_bundle_root(candidate):
-            return candidate
+        if (candidate / "brainpick.toml").is_file():
+            bundle, _ = resolve_bundle(candidate, env)
+            return bundle, candidate
+        if (candidate / ".brainpick").is_dir():
+            return candidate, config_root_of(candidate, env)
     return None
 
 
@@ -303,11 +372,19 @@ class Brain:
     root: Path
     role: str | None = None
     here: bool = False
-    config_root: Path | None = None  # where brainpick.toml lives when the bundle sits below it (spec/80)
+    # Whether THIS mount may push (spec/105): read-write, or read-only — a mirror of
+    # upstream whose writes redirect and whose fixes travel as proposals.
+    access: str = READ_WRITE
+    # Where brainpick.toml lives when the bundle is a subdirectory of its repo
+    # ([bundle] root, spec/80). `root` is the bundle; the config is NOT there, so
+    # loading it from `root` silently yields defaults (no [serve] git, no
+    # [half_life], no [bundle] exclude). None means the bundle is its own root.
+    config_root: Path | None = None
     state: object = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         self.root = Path(self.root).resolve()
+        self.access = normalize_access(self.access)
         if self.config_root is not None:
             self.config_root = Path(self.config_root).resolve()
 
@@ -342,8 +419,19 @@ class BrainSet:
         return next((b for b in self.brains if b.here), None)
 
     @property
+    def cortex(self) -> Brain | None:
+        """The agent's own brain — scope `me`, and where an unqualified write falls
+        back when there is no `here`. Several claimants: the first in set order wins."""
+        return next((b for b in self.brains if is_cortex(b.role)), None)
+
+    @property
     def user(self) -> Brain | None:
-        return next((b for b in self.brains if b.role == "user"), None)
+        """Deprecated alias of `cortex` (spec/75)."""
+        return self.cortex
+
+    @property
+    def implants(self) -> list[Brain]:
+        return [b for b in self.brains if b.role == IMPLANT]
 
     @property
     def focus(self) -> Brain:
@@ -363,8 +451,54 @@ class BrainSet:
             brain.state = state
         return brain.state
 
+    def readable_state_for(self, brain: Brain):
+        """`state_for`, but a brain that cannot be read degrades instead of raising
+        (spec/100 *An implant that cannot be read*): → (state, None) or
+        (None, reason). One unreadable implant must never take the set down with
+        it — the cortex it hides is the knowledge needed to fix it."""
+        reason = self.unreadable_reason(brain)
+        if reason is not None:
+            return None, reason
+        try:
+            return self.state_for(brain), None
+        except Exception as error:  # noqa: BLE001 — degrade per brain, never per set
+            return None, describe_unreadable(error)
+
+    def unreadable_reason(self, brain: Brain) -> str | None:
+        """Why this brain cannot be read, in words an agent can act on — or None
+        when it is fine. Checked before any compile, because compiling an absent
+        or unreadable root is what used to invent a phantom brain."""
+        import json
+
+        if brain.state is not None:
+            return None
+        try:
+            if not brain.root.exists():
+                return "the bundle root does not exist"
+            if not brain.root.is_dir():
+                return "the bundle root is not a directory"
+            if not os.access(brain.root, os.R_OK | os.X_OK):
+                return "permission denied reading the bundle"
+        except OSError as error:  # Path.exists() masks EACCES as False; stat may still raise
+            return describe_unreadable(error)
+        path = brain.root / ".brainpick" / "manifest.json"
+        try:
+            raw = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None  # never compiled here — state_for compiles it, legitimately
+        except OSError as error:
+            return describe_unreadable(error)
+        try:
+            json.loads(raw)
+        except ValueError:
+            return "manifest.json is not valid JSON"
+        return None
+
     def manifest_of(self, brain: Brain) -> dict:
-        """Manifest only — what brain_overview's `brains` needs without loading."""
+        """Manifest only — what brain_overview's `brains` needs without loading.
+        Callers MUST consult `unreadable_reason` first: an empty dict here means
+        "no manifest yet", never "unreadable" (spec/100 forbids reporting a brain
+        that could not be read as an empty one)."""
         import json
 
         if brain.state is not None:
@@ -439,12 +573,8 @@ def resolve_brain_set(roots: list[str], cwd: str | Path | None = None,
     from brainpick.config import resolve_bundle
 
     cwd = Path.cwd() if cwd is None else Path(cwd)
-    # the marker (brainpick.toml / .brainpick) may sit at a repo root above the bundle
-    # (spec/80), so `here` is a config root and the bundle it governs is resolved from it
-    here = discover_here(cwd)
-    if here is not None:
-        here = config_root_of(resolve_bundle(here, env)[0], env)
-    here_bundle = resolve_bundle(here, env)[0] if here is not None else None
+    found = discover_here_with_config(cwd, env)
+    here_bundle, here_config = found if found else (None, None)
     if roots:
         brains = []
         for arg in roots:
@@ -467,12 +597,13 @@ def resolve_brain_set(roots: list[str], cwd: str | Path | None = None,
                    else root == here_bundle or here_bundle.is_relative_to(root))
         alias = entry.get("alias") or alias_for_repo(entry["repo"])
         brains.append(Brain(alias=alias, root=root, role=entry.get("role"), here=is_here,
+                            access=normalize_access(entry.get("access")),
                             config_root=config_root))
-    if here is not None and not any(b.here for b in brains):
-        brains.insert(0, Brain(alias=None, root=here_bundle, here=True, config_root=here))
+    if here_bundle is not None and not any(b.here for b in brains):
+        brains.insert(0, Brain(alias=None, root=here_bundle, here=True, config_root=here_config))
     if not brains:
         return BrainSet([Brain(alias=None, root=cwd.resolve(), here=True)])
-    ordered = sorted(brains, key=lambda b: (0 if b.here else 1 if b.role == "user" else 2))
+    ordered = sorted(brains, key=lambda b: (0 if b.here else 1 if is_cortex(b.role) else 2))
     return BrainSet(ordered)
 
 
@@ -485,13 +616,95 @@ def qualify_paths(alias: str, obj, keys=("path", "source", "target", "center", "
         for key, value in obj.items():
             if key in keys and isinstance(value, str) and value:
                 out[key] = qualify(alias, value)
+            elif key in ("depends_on", "tools") and isinstance(value, list) \
+                    and all(isinstance(v, str) for v in value):
+                out[key] = [qualify(alias, v) if v else v for v in value]  # skills' path lists
             elif key in ("in", "out", "nodes", "edges", "docs", "tree", "neighbors", "top_ghosts",
-                         "disambiguation"):
+                         "disambiguation", "skills", "skill", "depends_on", "dependents", "tools"):
                 out[key] = qualify_paths(alias, value, keys)
             else:
                 out[key] = value
         return out
     return obj
+
+
+def describe_unreadable(error: Exception) -> str:
+    """An exception, as a phrase about the BUNDLE rather than about the engine
+    (spec/100): the agent reading it has to fix a repository, not debug a
+    traceback."""
+    if isinstance(error, PermissionError):
+        return "permission denied reading the bundle"
+    if isinstance(error, FileNotFoundError):
+        return "the bundle root does not exist"
+    if isinstance(error, ValueError):  # JSONDecodeError and friends
+        return "manifest.json is not valid JSON"
+    if isinstance(error, OSError):
+        return f"the bundle could not be read ({error.strerror or 'I/O error'})"
+    return "the bundle could not be read"
+
+
+def skew_of(entries: list[dict]) -> dict | None:
+    """spec/100: the version/format disagreement across a SET, or None when it is
+    uniform. `entries` are the `brains` listing rows. A null value is unknown, not
+    behind — a wiki has no format, an uncompiled brain no version — and an
+    unreadable brain is excluded entirely (it is a louder problem, reported
+    separately)."""
+    from brainpick.releases import _core
+
+    result: dict = {}
+    rows = [e for e in entries if not e.get("unreadable")]
+
+    formats = [(e["alias"], e["format"]) for e in rows if isinstance(e.get("format"), int)]
+    if formats:
+        latest = max(f for _, f in formats)
+        behind = sorted(((a, f) for a, f in formats if f < latest), key=lambda p: (p[1], p[0]))
+        if behind:
+            result["format"] = {"latest": latest,
+                                "behind": [{"alias": a, "format": f} for a, f in behind]}
+
+    # A version that does not parse is unknown, not behind — never guess an order.
+    versions = [(e["alias"], e["version"], _core(e["version"])) for e in rows
+                if isinstance(e.get("version"), str)]
+    versions = [(a, v, c) for a, v, c in versions if c is not None]
+    if versions:
+        top = max(c for _, _, c in versions)
+        latest_v = next(v for _, v, c in versions if c == top)
+        behind_v = sorted(((a, v, c) for a, v, c in versions if c < top),
+                          key=lambda row: (row[2], row[0]))
+        if behind_v:
+            result["version"] = {"latest": latest_v,
+                                 "behind": [{"alias": a, "version": v} for a, v, _ in behind_v]}
+
+    if not result:
+        return None
+    parts = []
+    if "format" in result:
+        names = ", ".join(b["alias"] for b in result["format"]["behind"])
+        latest = result["format"]["latest"]
+        one = len(result["format"]["behind"]) == 1
+        at = (f"is at {result['format']['behind'][0]['format']}" if one else "are behind")
+        parts.append(
+            f"brain format skew: {names} {at}, this set is at {latest} — conventions and "
+            f"journal paths differ between them; verify where a doc belongs before writing "
+            f"to {names} (brainpick migrate --to {latest})")
+    if "version" in result:
+        names = ", ".join(b["alias"] for b in result["version"]["behind"])
+        parts.append(
+            f"engine skew: {names} last compiled by an older brainpick than "
+            f"{result['version']['latest']} — recompile with the current engine "
+            f"(brainpick compile)")
+    result["hint"] = "; ".join(parts) + "."
+    return result
+
+
+def unreadable_hint(unreadable: list[dict]) -> str:
+    """spec/100: the loud half. Names every brain that could not be read and the
+    one command that fixes it."""
+    n = len(unreadable)
+    names = ", ".join(f"{u['alias']} ({u['reason']})" for u in unreadable)
+    roots = " ".join(f"--root {u['root']}" for u in unreadable[:1])
+    return (f"{n} brain{'s' if n != 1 else ''} could not be read: {names}. "
+            f"Other brains still answer; fix with `brainpick compile {roots}`.")
 
 
 def relative_root(root: Path, cwd: str | Path | None = None) -> str:
@@ -518,7 +731,7 @@ def parse_scope(brain_set: BrainSet, scope) -> tuple[list[Brain], list[str]]:
         if name == "here":
             brain = brain_set.here
         elif name == "me":
-            brain = brain_set.user
+            brain = brain_set.cortex
         else:
             brain = brain_set.by_alias(name)
         if brain is None:
@@ -620,7 +833,9 @@ def scan_hosts(env: Mapping[str, str] | None = None) -> list[HostRoot]:
 
 __all__ = [
     "HostRoot", "scan_hosts",
-    "Brain", "BrainSet", "alias_for", "discover_here", "load_registry", "parse_scope",
-    "config_root_of", "entry_paths", "qualify", "qualify_paths", "register_brain", "registry_path", "resolve_brain_set",
+    "Brain", "BrainSet", "CORTEX", "IMPLANT", "alias_for", "discover_here",
+    "discover_here_with_config", "is_cortex", "load_registry", "parse_scope",
+    "config_root_of", "entry_paths", "qualify", "qualify_paths", "register_brain",
+    "registry_path", "resolve_brain_set",
     "save_registry", "split_qualified", "unregister_brain",
 ]

@@ -49,8 +49,7 @@ program
 
 /** True only when this file is the actual entry script (not imported for its
  * exports) — symlink-safe, so unit tests can import from this module without
- * triggering a parse of the test runner's own argv (mirrors packages/node's
- * cli.ts). */
+ * triggering a parse of the test runner's own argv. */
 function invokedAsScript(): boolean {
   try {
     return !!process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));

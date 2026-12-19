@@ -1,5 +1,105 @@
 # Update log
 
+## 2026-12-19
+
+- Synced upstream v0.8.8 into `sneikki/brainpick`.
+- Removed the Node engine: Python (`packages/python`) is the sole engine in this fork.
+- Decoupled `packages/desktop`: it spawns `brainpick` instead of bundling the Node engine; `packages/webui` stays.
+
+## 2026-12-02
+
+- Fixed: a broken local ssh client is no longer reported as "no push rights".
+  `brain_push` (both the commit-then-push and the commits-already-ahead paths)
+  and `brain_sync`'s fetch now check the ssh client's own markers (`bad owner
+  or permissions`, `bad configuration option`, `host key verification failed`)
+  before the push-denied markers, and append one shared hint naming the local
+  ssh config and `~/.ssh/known_hosts` — never the `--read-only` redirect — in
+  the Python and Node engines alike.
+
+## 2026-10-26
+
+- Fixed: [brainpick integrate](reference/cli/integrate.md) finds exported skills
+  through `brainpick.toml`'s `[bundle] root` instead of looking under `--root`,
+  and quotes stub descriptions as valid YAML (a `: ` or ` #` used to make the
+  harness drop the skill). Added: `--target DIR` writes the skills to a chosen
+  directory such as `~/.claude/skills`.
+
+## 2026-09-14
+
+- Added: brain format 3 — [Conventions](conventions.md) are the sixth
+  memory type. A `type: convention` doc is a standing rule the engine lists
+  before anything else: compiled into `t1/conventions.json`
+  ([Spec: T1 artifacts](reference/spec/t1-artifacts.md)), first in
+  [brain_overview](reference/mcp/brain-overview.md) and in the AGENTS.md
+  report, pinned by `conventions = 0` in the template's half-life table.
+  [brainpick migrate](reference/cli/migrate.md) `--to 3` retypes the
+  template's `conventions/` pages from `type: decision`, seeds the folder
+  index, stamps the format and completes `[half_life.folders]` — the
+  `kotiaivot-v2` golden pins it in both engines
+  ([Spec: brain format](reference/spec/brain-format.md)).
+- Fixed: compile no longer claims another bundle's AGENTS.md report. The
+  block's `Bundle root:` line is its ownership claim (spec/20): a scratch
+  bundle compiled under `_temp/` inside a repo whose `AGENTS.md` reports
+  that repo's brain left the block alone with a warning, instead of
+  rewriting it with the scratch numbers ([Agent integrations](agent-integrations.md)).
+- Released 0.6.1: the brain ritual is v2 and a misaimed `--root` warns
+  ([The brain ritual](brain-ritual.md), [bundle.root](reference/config/bundle-root.md)).
+- Fixed: [The brain ritual](brain-ritual.md) is v2 — step 1 now says
+  `brainpick compile --root .` from the repo root. v1's `--root <bundle>`,
+  mechanised from `brainpick register`'s path, aimed at the bundle
+  subdirectory of a repo-root config and compiled with defaults; integrate
+  replaces installed v1 blocks in place. The Agent Skill and every `--root`
+  help string say the same: `--root` is where `brainpick.toml` lives.
+- Added: both engines warn on that exact misaim — no config at `--root`
+  while the parent's `brainpick.toml` declares it as [bundle.root](reference/config/bundle-root.md)
+  — naming the defaults in use and the `--root` meant (spec/80). Never an
+  upward walk: a zero-config folder stays silent.
+
+## 2026-09-13
+
+- Released 0.6.0: brain format 2 and everything that makes a brain shared
+  memory — day journals, to-do lists inside the brain, skills, half-life
+  ranking, `brainpick migrate`, the brain ritual, the release ledger and the
+  what's-new notice. `brainpick whats-new` prints the upgrade path
+  ([Upgrading a brain](upgrading.md)).
+- Added: [The brain ritual](brain-ritual.md) — `brainpick integrate` (every
+  target) installs a static `brainpick:begin ritual (v1)` block below the
+  AGENTS.md report: pull and compile at session start, consult before
+  grepping, record while working, commit and push before finishing. One
+  canonical `integrations/ritual/RITUAL.md` shipped in both packages,
+  conformance class `ritual`; the Agent Skill repeats the four habits.
+- Changed: `brainpick whats-new`'s *Do next* is a numbered checklist in the
+  order to do them (oldest missed release first, format last; conformance
+  class `whats-new-text`), and the 0.6.0 ledger entry is written as that
+  upgrade path. [Upgrading a brain](upgrading.md) is the walk.
+- Changed: `brainpick migrate --to 2` also seeds the `[half_life]` defaults
+  into `brainpick.toml` when absent — a migrated brain matches a fresh one.
+- Added: `brainpick migrate --to N` (spec/85) — the one command that
+  rewrites committed bytes, in both engines. The 1 → 2 step splits month
+  journals into day files (today's at the top, the rest under
+  `archive/YYYY/MM/`), rewrites every link to a month or a day section onto
+  the day file, carries `_todo.md` into the brain as `todo/open.md` and
+  bumps the stamp. Writes by default and prints its action list — git is
+  the undo — `--dry-run` adds a unified diff and touches nothing. The
+  fixture brain `kotiaivot-v1` and its migrated golden tree pin the rewrite
+  byte for byte across engines (conformance class `migrate`).
+- Added: the release ledger and the what's-new notice (spec/80).
+  `spec/releases.yaml` — every release, its date, the brain format it
+  writes, its changes and the `agent_action` each asks for — ships
+  byte-identical in both packages. On every compile the engine diffs it
+  against the manifest's `generator.version` (the engine that last compiled
+  the brain) and the brain's `[brain] format`, and tells the agent what to
+  do: a `What's new:` line in the AGENTS.md report, `whats_new` in
+  `brain_overview` leading the hint, a `note:` on compile.
+  `brainpick whats-new [--since V] [--all] [--json]` prints the releases
+  with **Do next** collecting the actions. Offline, deterministic,
+  conformance class `whats-new`. Fetching a newer ledger from upstream is a
+  follow-up.
+- Docs: [What's new notice](whats-new.md), [brainpick migrate](reference/cli/migrate.md),
+  [brainpick whats-new](reference/cli/whats-new.md); the brain template,
+  to-do lists, agent integrations, brain_overview, compile and spec pages
+  point at them.
+
 ## 2026-09-11
 
 - Added: `brainpick recall` speaks Hermes (spec/72). When `hook_event_name` is
@@ -22,6 +122,93 @@
 - Added: `brain_write`'s `meta` — the frontmatter as data. The server
   serializes it to YAML and merges it key by key into the page's block, and a
   body-only `replace` keeps the page's frontmatter.
+- Released 0.5.0: the federation changes below.
+- Added: a brain set now has names for its two roles — one **cortex** plus any
+  number of **implants** (spec/75). The cortex is the agent's own memory: at
+  most one, what scope `me` names, registered with `brainpick register
+  --cortex`. An implant is a repository's bundle plugged into the same server
+  (`--implant`, any number), queried alongside the cortex and — like it —
+  writable, guarded by that repository's own `[serve] writes` setting and its
+  own henxels contract, never the cortex's. The registry `role` gains both
+  values; `role = "user"` from an older registry is still *read* as the cortex
+  and never written again, so deployed registries keep working and migrate the
+  first time `register` rewrites the entry. `--user` survives as a hidden
+  alias.
+- Changed: an unqualified `brain_write` now falls back to the cortex when
+  there is no *here*, instead of declining. It still never guesses between
+  implants — ambiguity is an instruction, not a coin flip.
+- Docs: the README describes the shape it had been missing — "One brain: a
+  cortex and its implants", and a quick start that teaches one user-scope
+  `brainpick mcp` entry instead of one MCP server per project. The section is
+  codumented: its module asserts both engines define `--cortex`/`--implant`,
+  that the role constants still exist on both sides, and that the legacy-role
+  fallback the README promises is still read.
+
+## 2026-09-10
+
+- Released 0.4.5: `brainpick serve --root` now accepts a repo root above the
+  bundle (spec/80), the same way `compile`/`doctor`/`mcp`/the query mirrors
+  already did — `_cmd_serve` used a plain `load_config` instead of the shared
+  `resolve_bundle`, despite that resolver's own docstring claiming serve used
+  it too. Passing `--root` at the bundle directory directly (the common,
+  documented invocation) happened to still find the markdown, so a repo-root
+  `brainpick.toml`'s `exclude`/`[brain]` config was silently never read.
+
+
+- Released 0.4.4: the Node engine brain_show fix below.
+- Fixed: the Node engine had the same brain_show/stdio disconnect as 0.4.3's
+  Python fix — `singleShow` now proxies to a running `brainpick serve` the
+  same way, falling back to the local, honestly-caveated presentation only
+  when nothing answers. `postShow`/`connectableHost` moved into a new leaf
+  module (`show-client.ts`) since importing them from `cli.ts` into `mcp.ts`
+  created a real circular reference that broke the bundled CLI outright
+  (`cli.ts` has a top-level await gating its entry point, and `mcp.ts` is
+  already reachable from it via a dynamic import for the `mcp` subcommand) —
+  caught by running the built stdio e2e test, not unit tests against source.
+- Released 0.4.3: the brain_show fix below.
+- Fixed: `brain_show`, called over the stdio `brainpick mcp` transport (how
+  agent hosts normally connect), resolved and broadcast against that
+  process's own private, unattached state — reporting `{"ok": true}` while
+  no UI anywhere ever saw the presentation. It now tries a running
+  `brainpick serve` for the same bundle first (the same client the `brainpick
+  show` CLI already used) and only falls back to the old local-only
+  presentation, now honestly caveated, when nothing answers; a server that
+  answers but rejects the request surfaces as an error instead of being
+  silently absorbed by that fallback. Python engine only — the Node engine
+  keeps the old local-only behavior for now. Also: the shipped Agent Skill
+  never mentioned `brain_show` existed at all; it now documents it and this
+  transport caveat.
+
+## 2026-09-09
+
+- Released 0.4.2: the write-guard fix below.
+- Fixed: `brain_write` (and `PUT /api/docs`) silently skipped the henxels
+  referee in the two most common real-world setups, accepting docs with no
+  frontmatter and no links that the pre-commit hook would then reject.
+  (a) The guard only looked for `henxels.yaml` at the bundle root, so a
+  brain laid out as `henxels.yaml` beside `_brain/` (the template layout)
+  counted as "no contract" — it now uses `detect_henxels` (bundle root, then
+  repo root) and runs `henxels check` from the contract's directory with a
+  contract-relative path. (b) It resolved the CLI with a bare PATH lookup,
+  so a harness spawning `brainpick mcp` with `PATH=/usr/bin:/bin` hid a
+  `uv tool install henxels` in `~/.local/bin` and the write went through
+  with only a warning — `find_henxels` now falls back to `$XDG_BIN_HOME`,
+  `~/.local/bin` and the Windows Python `Scripts` dirs. Both engines;
+  regression tests for both cases; spec/70 and
+  [guarded writes](guarded-writes.md) updated.
+
+## 2026-09-08
+
+- Released 0.4.1: the configurable embedding timeout below.
+- Fixed: the embedding HTTP timeout was hardcoded at 120 s per batch in both
+  engines, so a slow-but-alive backend (a shared LAN Ollama under load, a
+  laptop CPU with no GPU) silently degraded T2 to keyword search on every
+  compile. It is now `[models.embedding] timeout` (whole seconds per ≤64-text
+  batch, default 1800, env `BRAINPICK_MODELS_EMBEDDING_TIMEOUT`); only a
+  connection that cannot be opened still fails fast. Documented in
+  [models.embedding](reference/config/models-embedding.md); spec/30 and
+  spec/80 updated; `brainpick init` writes the key commented out into
+  `brainpick.local.toml`.
 
 ## 2026-09-07
 

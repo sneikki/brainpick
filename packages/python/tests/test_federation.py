@@ -1,8 +1,10 @@
 """Federation (spec/75): many brains behind one MCP server — the registry, the
 brain set, aliases, qualified paths, scope, merged search, routed reads."""
 import json
+import os
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -15,6 +17,7 @@ from brainpick.federation import (
     parse_scope,
     qualify,
     register_brain,
+    relative_root,
     resolve_brain_set,
     split_qualified,
     unregister_brain,
@@ -29,6 +32,14 @@ from brainpick.mcp_server import (
 )
 
 from conftest import FIXTURE_BUNDLES
+
+
+def run_compile_quiet(root):
+    """Compile a fixture whose CompileResult the test does not inspect."""
+    from brainpick.compile.pipeline import run_compile
+
+    return run_compile(root)
+
 
 NEW_DOC = (
     "---\ntype: Concept\ntitle: Uusi kivi\ndescription: A new rock.\n---\n\n"
@@ -46,7 +57,7 @@ def make_set(tmp_path, here=None):
     a = copy_bundle(tmp_path, "kotiaurinko")
     k = copy_bundle(tmp_path, "kotikirja")
     brains = [Brain(alias="aurinko", root=a, here=(here == "aurinko")),
-              Brain(alias="kirja", root=k, role="user", here=(here == "kirja"))]
+              Brain(alias="kirja", root=k, role="cortex", here=(here == "kirja"))]
     return BrainSet(brains)
 
 
@@ -103,7 +114,41 @@ def test_register_writes_canonical_toml_and_round_trips(tmp_path):
     # registering the same root again updates in place — never a duplicate
     register_brain(root, registry, alias="sun", user=True)
     loaded = load_registry(registry)
-    assert len(loaded) == 1 and loaded[0]["alias"] == "sun" and loaded[0]["role"] == "user"
+    # --user is the deprecated spelling: accepted on the way in, written as cortex
+    assert len(loaded) == 1 and loaded[0]["alias"] == "sun" and loaded[0]["role"] == "cortex"
+
+
+def test_legacy_user_role_still_reads_as_the_cortex(tmp_path):
+    """A registry written before the rename keeps working, unmigrated (spec/75)."""
+    a = copy_bundle(tmp_path, "kotiaurinko")
+    k = copy_bundle(tmp_path, "kotikirja")
+    legacy = BrainSet([Brain(alias="aurinko", root=a),
+                       Brain(alias="kirja", root=k, role="user")])
+    assert legacy.cortex is not None and legacy.cortex.alias == "kirja"
+    assert parse_scope(legacy, "me")[0] == [legacy.by_alias("kirja")]
+    # and an unqualified write falls back to it, exactly as a "cortex" entry would
+    assert write_payload(legacy, "uusi-kivi", NEW_DOC)["path"] == "kirja:uusi-kivi.md"
+
+
+def test_one_cortex_only_newest_claim_wins(tmp_path):
+    registry = tmp_path / "brains.toml"
+    first = copy_bundle(tmp_path, "kotiaurinko", under="first")
+    second = copy_bundle(tmp_path, "kotikirja", under="second")
+    register_brain(first, registry, alias="first", role="cortex")
+    register_brain(second, registry, alias="second", role="cortex")
+    loaded = load_registry(registry)
+    assert [e.get("role") for e in loaded] == [None, "cortex"]
+
+
+def test_implant_role_round_trips_and_allows_many(tmp_path):
+    registry = tmp_path / "brains.toml"
+    a = copy_bundle(tmp_path, "kotiaurinko", under="a")
+    b = copy_bundle(tmp_path, "kotikirja", under="b")
+    register_brain(a, registry, alias="a", role="implant")
+    register_brain(b, registry, alias="b", role="implant")
+    loaded = load_registry(registry)
+    assert [e.get("role") for e in loaded] == ["implant", "implant"]
+    assert 'role = "implant"' in registry.read_text(encoding="utf-8")
 
 
 def test_register_uses_the_bundle_id_when_it_has_one(tmp_path):
@@ -112,6 +157,16 @@ def test_register_uses_the_bundle_id_when_it_has_one(tmp_path):
     (root / "brainpick.toml").write_text('[bundle]\nid = "abc123"\n', encoding="utf-8")
     entry = register_brain(root, registry)
     assert entry["id"] == "abc123"
+
+
+def test_register_preserves_bundle_id_for_non_git_subdirectory_bundle(tmp_path, recwarn):
+    registry = tmp_path / "brains.toml"
+    bundle = copy_bundle(tmp_path, "kotiaurinko", under="repo/_brain")
+    repo = bundle.parent
+    (repo / "brainpick.toml").write_text('[bundle]\nroot = "_brain"\nid = "sub123"\n', encoding="utf-8")
+    entry = register_brain(bundle, registry)
+    assert entry["id"] == "sub123"
+    assert [w for w in recwarn if issubclass(w.category, UserWarning)] == []
 
 
 def test_registry_drops_malformed_entries_and_keeps_unknown_keys(tmp_path):
@@ -187,7 +242,7 @@ def test_registry_union_here_orders_here_then_user_then_rest(tmp_path):
     me = copy_bundle(tmp_path, "kotikirja", under="me")
     other = copy_bundle(tmp_path, "kotikirja", under="other")
     register_brain(other, registry, alias="other")
-    register_brain(me, registry, alias="mine", user=True)
+    register_brain(me, registry, alias="mine", role="cortex")
     gone = tmp_path / "gone"
     gone.mkdir()
     register_brain(gone, registry, alias="gone")
@@ -195,7 +250,7 @@ def test_registry_union_here_orders_here_then_user_then_rest(tmp_path):
 
     brains = resolve_brain_set([], cwd=here / "saaret", registry_path=registry).brains
     assert [b.alias for b in brains] == ["here-2", "mine", "other"]  # 'here' is reserved → suffixed
-    assert brains[0].here is True and brains[1].role == "user"
+    assert brains[0].here is True and brains[1].role == "cortex"
 
 
 def test_here_matching_a_registered_brain_is_not_duplicated(tmp_path):
@@ -301,7 +356,7 @@ def test_federated_overview_lists_brains_and_focuses_here(tmp_path):
     result = overview_payload(brain_set)
     assert [b["alias"] for b in result["brains"]] == ["aurinko", "kirja"]
     kirja = result["brains"][1]
-    assert kirja["here"] is True and kirja["role"] == "user" and kirja["docs"] == 3
+    assert kirja["here"] is True and kirja["role"] == "cortex" and kirja["docs"] == 3
     assert kirja["tiers"]["t1"] == "fresh"
     assert result["bundle"] == "kirja"
     assert result["counts"]["docs"] == 3  # index.md counts, as in the single-brain overview
@@ -367,20 +422,45 @@ def test_neighbors_are_qualified(tmp_path):
                for e in result["edges"])
 
 
-def test_write_targets_here_or_declines(tmp_path):
-    brain_set = make_set(tmp_path)  # no here
-    declined = write_payload(brain_set, "uusi-kivi", NEW_DOC)
-    assert declined["ok"] is False and "aurinko" in declined["instruction"]
-    written = write_payload(brain_set, "kirja:uusi-kivi", NEW_DOC)
-    assert written["ok"] is True and written["path"] == "kirja:uusi-kivi.md"
-    assert (brain_set.by_alias("kirja").root / "uusi-kivi.md").is_file()
+def test_write_targets_here_then_cortex_then_declines(tmp_path):
+    # no here → the cortex takes the write rather than declining (spec/75)
+    brain_set = make_set(tmp_path)
+    fell_back = write_payload(brain_set, "uusi-kivi", NEW_DOC)
+    assert fell_back["ok"] is True and fell_back["path"] == "kirja:uusi-kivi.md"
 
+    written = write_payload(brain_set, "aurinko:toinen-kivi", NEW_DOC)
+    assert written["ok"] is True and written["path"] == "aurinko:toinen-kivi.md"
+    assert (brain_set.by_alias("aurinko").root / "toinen-kivi.md").is_file()
+
+    # here wins over the cortex
     with_here = make_set(tmp_path / "second", here="aurinko")
     result = write_payload(with_here, "uusi-kivi", NEW_DOC)
     assert result["ok"] is True and result["path"] == "aurinko:uusi-kivi.md"
 
 
-def test_show_targets_one_brain_and_drops_the_rest(tmp_path):
+def test_write_declines_with_neither_here_nor_cortex(tmp_path):
+    # implants only: nothing to fall back to, so a write never guesses (spec/75)
+    brain_set = make_set(tmp_path)
+    for brain in brain_set.brains:
+        brain.role = "implant"
+    declined = write_payload(brain_set, "uusi-kivi", NEW_DOC)
+    assert declined["ok"] is False and "aurinko" in declined["instruction"]
+
+
+def test_implants_are_writable(tmp_path):
+    brain_set = make_set(tmp_path)
+    brain_set.by_alias("aurinko").role = "implant"
+    written = write_payload(brain_set, "aurinko:implantti", NEW_DOC)
+    assert written["ok"] is True and written["path"] == "aurinko:implantti.md"
+    assert (brain_set.by_alias("aurinko").root / "implantti.md").is_file()
+    assert [b.alias for b in brain_set.implants] == ["aurinko"]
+
+
+def test_show_targets_one_brain_and_drops_the_rest(tmp_path, monkeypatch):
+    # no running `brainpick serve` here — pin brain_show to its local fallback so
+    # this doesn't silently depend on whatever happens to be on :4747 (spec/95 follow-up)
+    monkeypatch.setattr("brainpick.cli.post_show",
+                        lambda base_url, body, token=None: (None, "no server", True))
     brain_set = make_set(tmp_path)
     result = show_payload(brain_set, nodes=["kirja:kahvi.md", "aurinko:kuu.md"])
     assert result["shown"] == 1 and result["dropped"] == ["aurinko:kuu.md"]
@@ -489,3 +569,280 @@ def test_register_from_hosts_registers_bundles_and_reports_the_rest(tmp_path, ca
     # nothing to find is a report, not a failure
     assert main(["register", "--from-hosts"], env={"HOME": str(tmp_path / "empty"), "BRAINPICK_REGISTRY": str(registry)}) == 0
     assert "no per-project" in capsys.readouterr().out
+
+
+def test_qualify_paths_reaches_skill_payloads():
+    """spec/75 meets spec/70: the skills list in brain_overview and the `skill`
+    block in brain_read carry paths too — depends_on/tools are plain string
+    lists, dependents are {path,title} entries."""
+    from brainpick.federation import qualify_paths
+
+    overview = {"skills": [{"path": "skills/a.md", "title": "A", "description": None,
+                            "depends_on": ["skills/b.md"], "tools": ["tools/x"]}]}
+    assert qualify_paths("me", overview) == {"skills": [{
+        "path": "me:skills/a.md", "title": "A", "description": None,
+        "depends_on": ["me:skills/b.md"], "tools": ["me:tools/x"]}]}
+    read = {"path": "skills/b.md", "skill": {
+        "depends_on": [{"path": "skills/c.md", "title": "C"}],
+        "dependents": [{"path": "skills/a.md", "title": "A"}],
+        "tools": [{"path": "tools/x", "exists": True}]}}
+    assert qualify_paths("me", read)["skill"] == {
+        "depends_on": [{"path": "me:skills/c.md", "title": "C"}],
+        "dependents": [{"path": "me:skills/a.md", "title": "A"}],
+        "tools": [{"path": "me:tools/x", "exists": True}]}
+
+
+def test_federated_reads_adopt_out_of_process_compiles_per_brain(tmp_path):
+    """spec/70 Freshness holds across a federated set: each loaded brain is adopted
+    on the calls that touch it, so one brain going stale never hides another."""
+    from brainpick.compile.pipeline import run_compile
+    from brainpick.mcp_server import overview_payload, search_payload
+
+    brain_set = make_set(tmp_path, here="aurinko")
+    aurinko = brain_set.by_alias("aurinko")
+    overview_payload(brain_set)  # loads the focus brain's state
+    before = overview_payload(brain_set)["counts"]["docs"]
+
+    (aurinko.root / "uusi.md").write_text(
+        "---\ntype: Concept\ntitle: Uusi kivi\ndescription: A new rock.\n---\n\n"
+        "# Uusi kivi\n\nNear [Kuu](kuu.md).\n", encoding="utf-8")
+    run_compile(aurinko.root)  # another process compiled that brain
+
+    assert overview_payload(brain_set)["counts"]["docs"] == before + 1
+    hits = search_payload(brain_set, "Uusi kivi")["hits"]
+    assert any(h["path"] == "aurinko:uusi.md" for h in hits)
+
+
+# -- version and format skew (spec/100) ------------------------------------------------
+
+
+def _stamp(root, *, version=None, fmt=None):
+    """Set a brain's compiled-by version and/or its declared [brain] format."""
+    if version is not None:
+        manifest_path = root / ".brainpick" / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["generator"]["version"] = version
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    if fmt is not None:
+        toml = root / "brainpick.toml"
+        text = toml.read_text(encoding="utf-8") if toml.exists() else ""
+        toml.write_text(f"{text}\n[brain]\nformat = {fmt}\n", encoding="utf-8")
+
+
+def test_brains_listing_carries_version_and_format(tmp_path):
+    """spec/75: every entry reports who compiled it and what format it is, always
+    present — null when unknown, so a silent gap is impossible to mistake."""
+    brain_set = make_set(tmp_path)
+    for brain in brain_set.brains:
+        run_compile_quiet(brain.root)
+    _stamp(brain_set.by_alias("aurinko").root, version="0.7.1", fmt=3)
+    _stamp(brain_set.by_alias("kirja").root, version="0.7.1", fmt=3)
+
+    listing = {b["alias"]: b for b in overview_payload(brain_set)["brains"]}
+    assert listing["aurinko"]["version"] == "0.7.1"
+    assert listing["aurinko"]["format"] == 3
+    assert set(listing["kirja"]) >= {"alias", "role", "here", "root", "docs",
+                                     "tiers", "version", "format"}
+
+
+def test_uniform_set_reports_no_skew(tmp_path):
+    """A healthy set costs nothing: `skew` is omitted entirely."""
+    brain_set = make_set(tmp_path)
+    for brain in brain_set.brains:
+        run_compile_quiet(brain.root)
+        _stamp(brain.root, version="0.7.1", fmt=3)
+
+    assert "skew" not in overview_payload(brain_set)
+
+
+def test_format_skew_is_reported_and_leads_the_hint(tmp_path):
+    """spec/100: a format-2 implant under a format-3 cortex is named, and the
+    warning leads the hint — a rule read from the wrong format is worse than an
+    unread rule."""
+    brain_set = make_set(tmp_path, here="kirja")
+    for brain in brain_set.brains:
+        run_compile_quiet(brain.root)
+    _stamp(brain_set.by_alias("kirja").root, version="0.7.1", fmt=3)
+    _stamp(brain_set.by_alias("aurinko").root, version="0.7.1", fmt=2)
+
+    payload = overview_payload(brain_set)
+    skew = payload["skew"]
+    assert skew["format"] == {"latest": 3, "behind": [{"alias": "aurinko", "format": 2}]}
+    assert "version" not in skew  # engines agree; only the format differs
+    assert payload["hint"].startswith(skew["hint"])
+    assert "aurinko" in skew["hint"] and "migrate --to 3" in skew["hint"]
+
+
+def test_version_skew_is_reported(tmp_path):
+    """An implant last compiled by an older engine is named, worst first."""
+    brain_set = make_set(tmp_path)
+    for brain in brain_set.brains:
+        run_compile_quiet(brain.root)
+        _stamp(brain.root, fmt=3)
+    _stamp(brain_set.by_alias("kirja").root, version="0.7.1")
+    _stamp(brain_set.by_alias("aurinko").root, version="0.6.2")
+
+    skew = overview_payload(brain_set)["skew"]
+    assert skew["version"] == {"latest": "0.7.1",
+                               "behind": [{"alias": "aurinko", "version": "0.6.2"}]}
+    assert "format" not in skew
+
+
+def test_a_wiki_in_the_set_is_never_reported_as_skewed(tmp_path):
+    """A bundle that is not a brain has no format to be behind (format null);
+    mounting a wiki beside a brain is legitimate, not a defect."""
+    brain_set = make_set(tmp_path)
+    for brain in brain_set.brains:
+        run_compile_quiet(brain.root)
+        _stamp(brain.root, version="0.7.1")
+    _stamp(brain_set.by_alias("kirja").root, fmt=3)  # aurinko stays a wiki
+
+    payload = overview_payload(brain_set)
+    listing = {b["alias"]: b for b in payload["brains"]}
+    assert listing["aurinko"]["format"] is None
+    assert "skew" not in payload
+
+
+def test_single_brain_never_reports_skew(tmp_path):
+    """Skew is a property of a SET; one brain is never behind itself."""
+    root = copy_bundle(tmp_path, "kotiaurinko")
+    run_compile_quiet(root)
+    _stamp(root, version="0.6.2", fmt=2)
+    assert "skew" not in overview_payload(BrainSet([Brain(alias="solo", root=root)]))
+
+
+# -- an implant that cannot be read (spec/100) -----------------------------------------
+
+
+def test_unreadable_implant_is_named_and_never_fails_the_set(tmp_path):
+    """spec/100: loud AND isolated. A corrupt manifest used to raise out of
+    overview_payload, taking the cortex down with it — the agent then cannot
+    reach the brain it needs in order to fix the broken one."""
+    brain_set = make_set(tmp_path, here="kirja")
+    for brain in brain_set.brains:
+        run_compile_quiet(brain.root)
+    broken = brain_set.by_alias("aurinko")
+    (broken.root / ".brainpick" / "manifest.json").write_text("{not json", encoding="utf-8")
+
+    payload = overview_payload(brain_set)
+    assert payload["counts"]["docs"] > 0  # the healthy cortex still answers
+    assert payload["unreadable"] == [
+        {"alias": "aurinko", "root": relative_root(broken.root),
+         "reason": "manifest.json is not valid JSON"}]
+    assert payload["hint"].startswith("1 brain could not be read")
+    assert "aurinko" in payload["hint"] and "brainpick compile" in payload["hint"]
+
+
+def test_unreadable_implant_is_not_reported_as_an_empty_brain(tmp_path):
+    """An engine must not substitute docs: 0 for a brain it could not read — that
+    is indistinguishable from a genuinely empty brain."""
+    brain_set = make_set(tmp_path, here="kirja")
+    for brain in brain_set.brains:
+        run_compile_quiet(brain.root)
+    broken = brain_set.by_alias("aurinko")
+    (broken.root / ".brainpick" / "manifest.json").write_text("{not json", encoding="utf-8")
+
+    listing = {b["alias"]: b for b in overview_payload(brain_set)["brains"]}
+    assert listing["aurinko"]["docs"] is None       # unknown, not zero
+    assert listing["aurinko"]["unreadable"] is True
+    assert listing["kirja"]["unreadable"] is False
+
+
+def test_vanished_implant_root_is_reported_not_invented(tmp_path):
+    """A brain whose root no longer exists used to compile itself into a phantom
+    one-doc bundle. Absent is unreadable, not empty."""
+    brain_set = make_set(tmp_path, here="kirja")
+    for brain in brain_set.brains:
+        run_compile_quiet(brain.root)
+    shutil.rmtree(brain_set.by_alias("aurinko").root)
+
+    payload = overview_payload(brain_set)
+    assert [u["alias"] for u in payload["unreadable"]] == ["aurinko"]
+    assert "does not exist" in payload["unreadable"][0]["reason"]
+    assert payload["counts"]["docs"] > 0
+
+
+def test_search_answers_from_the_healthy_brains(tmp_path):
+    """spec/100: fan-out degrades per brain, never per set."""
+    brain_set = make_set(tmp_path, here="kirja")
+    for brain in brain_set.brains:
+        run_compile_quiet(brain.root)
+    (brain_set.by_alias("aurinko").root / ".brainpick" / "manifest.json").write_text(
+        "{not json", encoding="utf-8")
+
+    result = search_payload(brain_set, "kirja")
+    assert [u["alias"] for u in result["unreadable"]] == ["aurinko"]
+    assert all(h["path"].startswith("kirja:") for h in result["hits"])
+
+
+def test_a_healed_brain_clears_itself(tmp_path):
+    """No sticky error state: spec/70 Freshness re-observes on the next call."""
+    brain_set = make_set(tmp_path, here="kirja")
+    for brain in brain_set.brains:
+        run_compile_quiet(brain.root)
+    broken = brain_set.by_alias("aurinko")
+    manifest = broken.root / ".brainpick" / "manifest.json"
+    good = manifest.read_text(encoding="utf-8")
+    manifest.write_text("{not json", encoding="utf-8")
+    assert overview_payload(brain_set)["unreadable"]
+
+    manifest.write_text(good, encoding="utf-8")
+    assert "unreadable" not in overview_payload(brain_set)
+
+
+@pytest.mark.skipif(sys.platform == "win32" or getattr(os, "geteuid", lambda: 1)() == 0,
+                    reason="Windows ACLs / root bypass POSIX chmod(0o000)")
+def test_permission_denied_implant_degrades_instead_of_raising(tmp_path):
+    """Path.exists() reports False on EACCES, so a permission-denied bundle used to
+    slip past the guard and raise PermissionError out of the whole set."""
+    brain_set = make_set(tmp_path, here="kirja")
+    for brain in brain_set.brains:
+        run_compile_quiet(brain.root)
+    broken = brain_set.by_alias("aurinko")
+    broken.root.chmod(0o000)
+    try:
+        payload = overview_payload(brain_set)
+        assert payload["counts"]["docs"] > 0
+        assert payload["unreadable"] == [
+            {"alias": "aurinko", "root": relative_root(broken.root),
+             "reason": "permission denied reading the bundle"}]
+    finally:
+        broken.root.chmod(0o755)
+
+
+def test_state_for_reads_the_config_above_a_subdirectory_bundle(tmp_path):
+    # `mcp --root REPO` resolves to REPO/<bundle> (spec/80), but the brain's config
+    # still lives at REPO: loading it from the bundle dir found no brainpick.toml and
+    # silently used defaults — [serve] git stayed off, [half_life] and [bundle]
+    # exclude did not apply, and stderr said "no brainpick.toml at …/bundle".
+    from brainpick.cli import main
+
+    bundle = copy_bundle(tmp_path, "kotiaurinko", under="repo/_brain")
+    repo = bundle.parent
+    (repo / "brainpick.toml").write_text('[bundle]\nroot = "_brain"\n\n[serve]\ngit = "push"\n', encoding="utf-8")
+    main(["compile", "--root", str(repo)])
+
+    brain_set = resolve_brain_set([str(repo)], cwd=repo, registry_path=tmp_path / "none.toml")
+    brain = brain_set.brains[0]
+    assert brain.root == bundle.resolve()
+    assert brain_set.state_for(brain).config.serve.git == "push"
+
+
+def test_discover_here_resolves_a_repo_root_to_its_bundle(tmp_path, recwarn):
+    # A repo-root brainpick.toml with [bundle] root = "_brain" marks the REPO as a
+    # bundle root, so a session started in the repo got the repo itself as the
+    # "here" brain — a second brain beside the registered bundle, compiling every
+    # .md in the repo (and timing out the MCP host's 30 s connect).
+    bundle = copy_bundle(tmp_path, "kotiaurinko", under="repo/_brain")
+    repo = bundle.parent
+    (repo / "brainpick.toml").write_text('[bundle]\nroot = "_brain"\n', encoding="utf-8")
+    assert discover_here(repo) == bundle.resolve()
+    assert discover_here(repo / "automation") == bundle.resolve() if (repo / "automation").exists() else True
+    assert discover_here(bundle / "saaret") == bundle.resolve()
+    brains = resolve_brain_set([], cwd=repo, registry_path=tmp_path / "none.toml").brains
+    assert [b.root for b in brains] == [bundle.resolve()]
+    assert brains[0].config_root == repo.resolve()
+    explicit = resolve_brain_set([str(repo)], cwd=repo, registry_path=tmp_path / "none.toml").brains
+    assert [b.root for b in explicit] == [bundle.resolve()]
+    assert explicit[0].here is True
+    assert [w for w in recwarn if issubclass(w.category, UserWarning)] == []

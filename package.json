@@ -1,12 +1,12 @@
 {
   "name": "brainpick-monorepo",
   "private": true,
-  "description": "Monorepo root for brainpick — the npm-published package lives in packages/node",
+  "description": "Monorepo root for brainpick (Python engine + webui + desktop client)",
   "scripts": {
     "docs:validate": "codumentation validate",
     "docs:build": "codumentation build"
   },
-  "workspaces": ["packages/node", "packages/webui", "packages/desktop"],
+  "workspaces": ["packages/webui", "packages/desktop"],
   "devDependencies": {
     "codumentation": "^0.1.2"
   }

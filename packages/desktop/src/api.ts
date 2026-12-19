@@ -18,10 +18,10 @@ import {
   detectHenxels,
   generateBundleId,
   henxelsOnPath,
-  runCompile,
   type BundleInfo,
   type GraphStats,
-} from "brainpick";
+} from "./engineCompat";
+import { runCompile } from "./engine";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
@@ -194,7 +194,7 @@ export function createApi(options: ApiOptions): Express {
 
     let compiled: GraphStats;
     try {
-      const result = await runCompile(root);
+      const result = await runCompile(root, env);
       compiled = result.stats;
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);

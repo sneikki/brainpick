@@ -69,11 +69,14 @@ export class Supervisor {
   }
 
   private spawnNow(brain: BrainRecord, managed: Managed): void {
-    const { node, cliPath } = this.commandFor(brain, this.env);
+    const { command, prefixArgs } = this.commandFor(brain, this.env);
     const root = brainBundleRoot(brain, this.env);
     // --watch is already `serve`'s default (its flag is --no-watch to disable it)
-    const args = [cliPath, "serve", "--root", root, "--port", String(brain.port), "--host", brain.host];
-    const child = spawn(node, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const args = [...prefixArgs, "serve", "--root", root, "--port", String(brain.port), "--host", brain.host];
+    const child = spawn(command, args, {
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, ...this.env },
+    });
     managed.child = child;
     managed.stopRequested = false;
     this.setStatus(brain.id, managed, "running");
@@ -84,7 +87,12 @@ export class Supervisor {
     child.stderr?.on("data", (chunk: Buffer) => this.onLogHook?.(brain.id, "stderr", chunk.toString()));
 
     const startedAt = Date.now();
-    child.on("exit", () => {
+    let handled = false;
+    const handleFailure = () => {
+      if (handled) return;
+      handled = true;
+      if (managed.child !== child) return;
+      managed.child = null;
       if (managed.stopRequested) {
         this.setStatus(brain.id, managed, "stopped");
         return;
@@ -97,7 +105,12 @@ export class Supervisor {
       }
       managed.attempt++;
       managed.timer = setTimeout(() => this.spawnNow(brain, managed), delay);
+    };
+    child.on("error", (err) => {
+      this.onLogHook?.(brain.id, "stderr", `${err.message}\n`);
+      handleFailure();
     });
+    child.on("exit", handleFailure);
   }
 
   /** Stops the process (if any) and cancels any pending restart — a removed
@@ -115,8 +128,15 @@ export class Supervisor {
     }
     if (managed.child !== null && managed.child.exitCode === null && !managed.child.killed) {
       const child = managed.child;
+      if (child.pid === undefined) {
+        managed.child = null;
+        this.setStatus(id, managed, "stopped");
+        return Promise.resolve();
+      }
       return new Promise<void>((resolve) => {
-        child.once("exit", () => resolve());
+        const done = () => resolve();
+        child.once("exit", done);
+        child.once("error", done);
         child.kill();
       });
     }

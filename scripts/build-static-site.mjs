@@ -39,12 +39,8 @@ const argOf = (flag, fallback) => {
 };
 const root = resolve(repo, argOf('--root', 'docs'));
 const out = resolve(repo, argOf('--out', join('_temp', 'dist', 'static-site')));
-const cli = join(repo, 'packages', 'node', 'dist', 'cli.js');
-
-if (!existsSync(cli)) {
-  console.error('node engine not built — run: npm run build -w packages/node');
-  process.exit(1);
-}
+const pythonProject = join(repo, 'packages', 'python');
+const brainpick = (...sub) => ['run', '--project', pythonProject, 'brainpick', ...sub];
 
 const run = (cmd, argv, opts = {}) =>
   new Promise((resolvePromise, reject) => {
@@ -84,10 +80,10 @@ const writeFile = (relPath, data) => {
 };
 
 // 1 · fresh artifacts, then the real engine (no watcher — one still snapshot).
-await run('node', [cli, 'compile', '--root', root]);
+await run('uv', brainpick('compile', '--root', root));
 const port = await freePort();
 const api = `http://127.0.0.1:${port}`;
-const server = spawn('node', [cli, 'serve', '--root', root, '--port', String(port), '--no-watch'], {
+const server = spawn('uv', brainpick('serve', '--root', root, '--port', String(port), '--no-watch'), {
   stdio: 'ignore',
 });
 try {
