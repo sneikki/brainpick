@@ -557,7 +557,8 @@ def _run_henxels(state: ServeState, rel: str) -> tuple[str | None, str | None]:
     target = os.path.relpath(root / rel, cwd)
     try:
         proc = subprocess.run(
-            [executable, "check", target], cwd=cwd, capture_output=True, text=True, timeout=60,
+            [executable, "check", target], cwd=cwd, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=60,
         )
     except subprocess.TimeoutExpired:
         return "henxels check timed out after 60s — the write was rolled back", None

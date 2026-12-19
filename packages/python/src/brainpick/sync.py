@@ -43,7 +43,7 @@ def run_git(root: str | Path, *args: str, timeout: int = GIT_TIMEOUT) -> tuple[i
     try:
         proc = subprocess.run(
             [git, "-C", str(root), *args],
-            capture_output=True, text=True, timeout=timeout,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
         )
     except subprocess.TimeoutExpired:
         return 1, "", f"git {args[0] if args else ''} timed out after {timeout}s"
@@ -392,7 +392,7 @@ def run_contract(root: str | Path, config=None) -> tuple[str, str | None]:
     # directory argument tests the directory entry itself as a file.
     try:
         proc = subprocess.run([executable, "check", "--all"], cwd=cwd,
-                              capture_output=True, text=True, timeout=120)
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
     except subprocess.TimeoutExpired:
         return "fail", "henxels check timed out after 120s — nothing was committed"
     except OSError as error:

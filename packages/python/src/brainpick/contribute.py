@@ -383,7 +383,8 @@ def _web_url(origin_url: str) -> str | None:
 
 def _run(cmd: list[str], cwd: Path, timeout: int = 120) -> tuple[int, str, str]:
     try:
-        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return 1, "", str(exc)
     return proc.returncode, proc.stdout, proc.stderr
