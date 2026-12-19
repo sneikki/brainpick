@@ -515,7 +515,7 @@ def submit(state, name: str, title: str | None = None, body: str | None = None,
     if code != 0:
         result["hint"] = f"format-patch failed: {err.strip()}"
         return result
-    patch_path.write_text(out, encoding="utf-8")
+    patch_path.write_text(out, encoding="utf-8", newline="\n")
     if worktree.is_dir():
         _record(worktree, "brainpick.submitted.rung", "patch")
         _record(worktree, "brainpick.submitted.url", str(patch_path))
