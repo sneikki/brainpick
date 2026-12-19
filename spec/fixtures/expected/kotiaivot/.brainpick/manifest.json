@@ -1,0 +1,61 @@
+{
+  "bundle_root": ".",
+  "compiled_at": "1970-01-01T00:00:00Z",
+  "files": {
+    "conventions/aamukahvi-ensin.md": {
+      "bytes": 356,
+      "sha256": "01a97699ad62e2e8ee5dce9df33c8cc81adfef2e7bbd96eec95a3a6093398d1f"
+    },
+    "conventions/index.md": {
+      "bytes": 128,
+      "sha256": "46b5e21997547a7dfb91061a07c133c2104296788af09b7f46eeea4ea6d99eb1"
+    },
+    "index.md": {
+      "bytes": 1368,
+      "sha256": "e6c039afcaca57785dd48ad1b5d2509cebe3b050a799b2beed85a57afde33bf4"
+    },
+    "knowledge/kahvi.md": {
+      "bytes": 421,
+      "sha256": "eb690a83ea2e1852821f873117883420c8a32395dce2adcc11ea0e60039f536b"
+    },
+    "knowledge/vieraat.md": {
+      "bytes": 304,
+      "sha256": "9c0d73f97ef2201824da8b7e7d9e047d2a92add5d439a29e277f6856dbb364a5"
+    },
+    "skills/kahvin-keitto.md": {
+      "bytes": 704,
+      "sha256": "67a1d920c0fff4d0183e1a997243fefc53de4acdbaab60a25dec23e619734efb"
+    },
+    "skills/skilltree.md": {
+      "bytes": 405,
+      "sha256": "f28fc1d8d4121ab7caa3462d8fe4a7b6e5e56039f0c6ef63ac0dbe1abc26ae65"
+    },
+    "skills/veden-keitto.md": {
+      "bytes": 328,
+      "sha256": "a23d3e277ad446af3598fa5eb8e498e021fcc7f0bd170ebc4677d4a427c619ab"
+    },
+    "todo/archive/2026-07-01.md": {
+      "bytes": 225,
+      "sha256": "57a6add91346baba83ff618b58abbcc450618a654a5420689839eead50a5601b"
+    },
+    "todo/index.md": {
+      "bytes": 135,
+      "sha256": "7cc882be92acf90a2c0a453b3e5c50a6ce454802b7aeffddfde911630e73950a"
+    },
+    "todo/open.md": {
+      "bytes": 307,
+      "sha256": "658c744e867be4fd5f955d46b543e6cd737057127b19ad9e09b435527764d31c"
+    }
+  },
+  "index_md": {
+    "content_hash": "e6c039afcaca57785dd48ad1b5d2509cebe3b050a799b2beed85a57afde33bf4",
+    "managed": "section"
+  },
+  "seq": 1,
+  "spec_version": "0.1",
+  "tiers": {
+    "t1": "fresh",
+    "t2": "off",
+    "t3": "fresh"
+  }
+}

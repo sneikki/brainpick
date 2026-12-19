@@ -4,7 +4,7 @@ about: thing
 title: "brain_read"
 description: "Read one doc with forgiving resolution (path, stem, fuzzy title), returning frontmatter, outline, content and neighbors, shaped to a token budget."
 tags: [mcp, agents]
-timestamp: 2026-09-06T11:30:00Z
+timestamp: 2026-12-19T21:30:00Z
 ---
 
 # brain_read
@@ -20,6 +20,12 @@ The `outline` lists headings and, for a log-shaped doc such as a journal day,
 every entry head (`* **HH:MM** …`); a `sections` item that is a time
 (`"05:30"`) returns that one entry — the bullet with its continuation lines —
 so a day is read one entry at a time.
+
+On a skill (`type: skill`, [Skills](../../skills.md)) the payload
+adds `skill: {depends_on, dependents, tools}` — prerequisites and dependents
+as `{path, title}`, each tool as `{path, exists}` — and the hint says to read
+the prerequisites first and run the tools yourself: brainpick never executes
+a tool.
 
 Behind a federated server ([federation](../../federation.md)) `doc` may be
 `alias:path`; an unqualified one is resolved across every brain (one hit

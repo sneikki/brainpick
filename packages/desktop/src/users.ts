@@ -3,7 +3,7 @@
  * "*" (every brain) access, persisted immediately so every subsequent load
  * sees the same stable id — cross-device account linking later needs that id to
  * never change under a user's feet. Password hashing reuses the engine's own
- * scrypt record shape (scryptHash from "brainpick") rather than inventing a
+ * scrypt record shape (scryptHash from ./engineCompat) rather than inventing a
  * second hashing scheme in the same codebase.
  *
  * Also owns provisioning: minting/revoking per-brain tokens via the engine's
@@ -11,7 +11,7 @@
  * log) — a status snippet needs the PLAINTEXT secret, which the engine's own
  * `.brainpick-auth.json` never retains by design (only a hash), so the
  * daemon caches it in its own config dir instead. */
-import { createToken, listTokens, revokeToken, scryptHash, type TokenRecord } from "brainpick";
+import { createToken, listTokens, revokeToken, scryptHash, type TokenRecord } from "./engineCompat";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";

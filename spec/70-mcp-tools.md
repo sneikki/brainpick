@@ -15,6 +15,30 @@ payloads is qualified `alias:path`, `brain_search`/`brain_overview` take
 `scope`, and `brain_overview` adds `brains`; a single-brain server emits
 exactly the shapes below.
 
+## Freshness
+
+**Every tool call observes the artifacts on disk, not a snapshot taken when
+the server started.** Before a tool reads held state, the server adopts any
+out-of-process compile: it compares `.brainpick/manifest.json`'s `seq`
+against the held `seq` and, when they differ, reloads the artifacts and
+emits the delta (spec/60). An unchanged `seq` is one stat and one compare,
+so tools stay read-cheap.
+
+This is normative because a brain is shared memory: `git pull`, a CLI
+`brainpick compile`, another agent, or another machine all change the
+bundle from outside this process. A server that refreshed only on its own
+`brain_write` would answer from a snapshot that silently ages for the whole
+session, and a stale read is indistinguishable from a confident correct
+answer at the call site. Freshness therefore belongs to the tool contract,
+not to the transport or the host: `brainpick mcp` (stdio) and `/mcp` behave
+identically, and neither may depend on a filesystem watcher being
+available.
+
+Adoption never compiles. A bundle whose sources changed without a compile
+stays stale by design — the manifest is the handoff between the compiler
+and every reader. In a federated set (spec/75) each brain's state is
+adopted independently, on the calls that touch it.
+
 ## brain_overview({scope?, budget_tokens?})
 
 No required args. → `{"bundle", "counts": {"docs", "edges", "tags",
@@ -27,6 +51,41 @@ there are none), never subject to budget trimming (bounded size already).
 `similarity_gaps_open_count` (spec/45) is the count of unresolved
 similarity-gap pairs — always present, `0` when T2 or the module is off,
 never budget-trimmed. Default budget 800.
+
+`conventions` (spec/20 *t1/conventions.json*) is always present: every
+convention in the brain as `{"path", "title", "description"}`, sorted by
+path, `[]` when there are none. Conventions are the read path's first stop
+of all (spec/85) — a rule constrains every other read — so they come before
+`skills` in the object and in `hint` ("N conventions apply — read them
+before acting"). Never budget-trimmed: like `skills`, `tree` empties first.
+
+`skills` (spec/20 *Skills and frontmatter edges*) is always present: every
+skill in the brain as `{"path", "title", "description", "depends_on":
+[paths], "tools": [paths]}`, sorted by path, `[]` when there are none.
+Skills are the read path's first stop (spec/85), so they are listed apart
+from the folder tree — an agent that reads only the overview learns which
+procedures exist before it improvises one. Budget trimming empties the
+`tree` before it touches `skills`. When skills exist, `hint` says so and
+names `brain_read` as the way to a skill's prerequisites and tools.
+
+`todos` (spec/20 *t1/todos.json*) is always present: `{"open": n, "done":
+m}`, the counts of to-do items across every to-do list in the brain —
+`{"open": 0, "done": 0}` when there are none. Never budget-trimmed. When
+items are open, `hint` says how many and names the list with the most
+(`brain_read <path>` opens it).
+
+`update` (spec/80 `[update] check`) is present only when a newer engine
+version is known: `{"current", "latest", "hint"}`, `hint` the exact upgrade
+command. The overview `hint` then starts with the notice — an agent that
+reads only the first line of its first call learns it. Never budget-trimmed
+(three short strings); absent, not `null`, when there is nothing to say.
+
+`whats_new` (spec/80 *The release ledger*) likewise: present only when
+the ledger has something for this brain — releases since it was last
+compiled, or a brain format newer than its stamp — as the notice object,
+and then `hint` starts with `What's new — <hint>. ` (after the update
+notice's prefix when both exist). Never budget-trimmed; absent when
+there is nothing to say.
 
 ## brain_search({situation, terms, mode?, limit?, scope?, budget_tokens?})
 
@@ -48,7 +107,9 @@ partial line and heading lines skipped, and a column-0 list item that starts
 near the top of the chunk opens it, so a log entry is shown from its head;
 `null` when there is none), so a
 long log-shaped doc such as a journal day names the entry that matched, not
-just its title. Default budget 1200.
+just its title. A hit that is a to-do list (spec/20 *To-do lists*) adds
+`"todo": {"open": n, "done": m}` — its item counts, so "is X still open?" is
+answered by the hit itself; absent on every other hit. Default budget 1200.
 
 ## The query log
 
@@ -78,6 +139,14 @@ instead of content. → `{"path", "frontmatter", "outline": ["## …"],
 where neighbor entries are `{"path", "title"}`. Over budget → outline +
 leading excerpt + hint to request `sections`. Default budget 2000.
 
+When the doc is a skill (spec/20), the payload adds `"skill": {"depends_on":
+[{"path", "title"}], "dependents": [{"path", "title"}], "tools": [{"path",
+"exists"}]}` — the resolved prerequisites (read them first), the skills that
+build on this one, and the tools it drives, each with whether the file is
+present in the bundle (`exists`). Missing prerequisites are ghosts and are
+not listed here. The `hint` names the tools and says the agent runs them
+itself — brainpick never executes a tool.
+
 ## brain_neighbors({doc, depth?, layer?, budget_tokens?})
 
 `depth` 1–3 (default 1), `layer ∈ links|entities|both` (default `links`;
@@ -98,9 +167,16 @@ write path:
    when the block lacks it; a doc with no frontmatter block — journals and
    the OKF reserved `index.md`/`log.md` are frontmatter-free by contract —
    is left untouched).
-3. Write atomically (temp + rename), then run the bundle's henxels
-   contract against that path (when a contract governs the bundle — at its
-   root or in a directory above it, the way henxels itself resolves one).
+3. Write atomically (temp + rename), then run the henxels contract that
+   governs the bundle against that path (when one exists). The contract is
+   `henxels.yaml` at the bundle root, or else at the git repository root
+   above it (the brain-template layout, `henxels.yaml` beside `_brain/`);
+   `henxels check` runs from the contract's directory with the target path
+   relative to it, so the referee resolves the same rules the pre-commit
+   hook does. The `henxels` executable is looked up on PATH first, then in
+   the per-user launcher dirs (`$XDG_BIN_HOME`, `~/.local/bin`, the Python
+   `Scripts` dirs on Windows), because a harness frequently spawns the MCP
+   server with a stripped PATH that hides a `uv tool install henxels`.
    The referee sees the stamped doc, so a contract that requires
    `timestamp`, or its bump on change, is satisfied by the server.
 4. Violations → restore the previous state and return `{"ok": false,

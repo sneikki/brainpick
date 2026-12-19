@@ -132,8 +132,8 @@ large one without, measured in outcomes and in watt-hours.
    unvalidated: henxels referees every write, from a git hook or from
    `brain_write` alike. Brainpick generates, henxels verifies.
 8. **One spec, many runtimes.** The compiled brain is a documented,
-   runtime-neutral format; pip and npm are native peers (no Python required
-   of Node users) kept honest by shared conformance fixtures.
+   runtime-neutral format; this fork ships the Python engine only, kept honest
+   by the shared conformance fixtures.
 9. **Agent-agnostic by birth.** MCP, CLI, and plain files play no favorites
    among harnesses. In this repo, AGENTS.md is the one agent-facing
    document; CLAUDE.md is just `@AGENTS.md`.
@@ -214,6 +214,45 @@ dependency: nothing above depends on anything more than the layer below.
 | T3 | entity/relation graph (ghosts, tags, co-occurrence) | nothing — derived from links and tags |
 
 
+## One brain: a cortex and its implants
+
+An agent has **one brain** — but a brain is not one bundle. It is a **cortex**
+plus any number of **implants**, fronted by a single MCP server, so the agent
+asks once and every part of its brain answers.
+
+- **The cortex** is the agent's own memory — at most one, marked `--cortex`,
+  and what the `me` scope names. It is the brain that travels with the agent
+  rather than with a project, and where an unqualified write falls back when
+  the agent is not standing in a bundle.
+- **An implant** is a repository's bundle plugged into the same server —
+  `--implant`, any number of them. An implant is queried alongside the cortex
+  and, like it, **writable**: a write is refused only by that repository's own
+  `[serve] writes` setting and its own henxels contract, never the cortex's.
+- **Here** — whatever bundle the working directory sits in — joins the set
+  automatically, registered or not, and is where an unqualified write lands.
+
+Every path an agent sees is qualified as `alias:path`
+(`acme:docs/video-gen.md`) and is accepted back in the same form;
+`brain_search` fans out across the set and merges hits **by rank**, because
+scores are not comparable between a brain with fresh vectors and a T1-only
+one. Brains load lazily, so a registry of twenty projects costs nothing until
+a query actually reaches them.
+
+```bash
+brainpick register ~/Git/acme --implant   # a project's bundle — an implant
+brainpick register ~/brain --cortex       # the agent's own memory — the cortex
+claude mcp add brainpick --scope user -- brainpick mcp   # one entry, every brain
+```
+
+That single user-scope entry replaces the old wiring of one MCP server per
+project; `brainpick register --from-hosts` migrates the existing ones in one
+command, and `brainpick mcp --root DIR` still fronts exactly one brain for
+setups that want it. The roles are ordering and write-routing only — a brain
+registered with no role behaves exactly as it always did. See
+[federation](https://github.com/benquemax/brainpick/blob/main/docs/federation.md)
+for the full shape.
+
+
 ## Quick start
 
 ### Give your agent a brain — paste one prompt
@@ -229,12 +268,21 @@ compiles the brain, and wires itself to it. Paste this to the agent:
 > compiles tier 1. If there is no bundle yet, it hands off to henxels:
 > `uvx henxels init --template brainpick-brain` for a brain (an agent's
 > memory in `_brain/`) or `uvx henxels init --template okf-llm-wiki` for a
-> plain wiki (`_wiki/`); then run `brainpick init` again. Then run `brainpick integrate claude-code` (or
-> `opencode`, or `agents-md`) to install the Agent Skill and print the
-> MCP snippet — wire it into the harness config. From then on, consult the
+> plain wiki (`_wiki/`); then run `brainpick init` again. Then run
+> `brainpick integrate claude-code` (or `opencode`, `dsh`, or `agents-md`)
+> to install the Agent Skill, print the MCP snippet — wire it into the harness
+> config — and install the brain ritual in AGENTS.md: pull and compile at
+> session start, consult the brain before answering, commit and push before
+> finishing. Register the bundle so a single entry fronts the whole brain:
+> `brainpick register . --implant`, plus `brainpick register ~/brain
+> --cortex` if I have a personal brain of my own. From then on, consult the
 > brain before grepping: `brain_overview` first, then `brain_search`,
 > `brain_read`, `brain_neighbors`. Finally commit the bundle and the
-> brainpick config.
+> brainpick config, and push.
+
+Already have a brain? `brainpick whats-new` prints what changed since it was
+last compiled and a numbered *Do next* — walk it top to bottom and the brain
+is current ([Upgrading a brain](https://github.com/benquemax/brainpick/blob/main/docs/upgrading.md)).
 
 No server appears anywhere in that flow: agents talk to `brainpick mcp`
 over stdio, spawned on demand by the harness itself. The read tools also
@@ -250,6 +298,7 @@ uv tool install git+https://github.com/sneikki/brainpick#subdirectory=packages/p
 # or: pipx install git+https://github.com/sneikki/brainpick#subdirectory=packages/python
 brainpick init                   # detect bundle + backends, write config, compile T1
 brainpick integrate claude-code  # Agent Skill + the MCP wiring snippet
+brainpick register . --implant   # plug this bundle in (--cortex for your own brain)
 brainpick search "anything"      # the brain answers from the terminal
 ```
 
@@ -300,17 +349,15 @@ every write. Nice to have, never required.
   terminal or a NAS? The same service runs headless as `brainpickd start`;
   `BRAINPICK_NO_DEMO=1` skips the demo seed.
 
-### Contributors: run the engines from a checkout
+### Contributors: run the engine from a checkout
 
-Both engines work straight from a clone — Python (the reference
-implementation, and the published package) and native Node, no Python
-required. The npm registry publish is
-[deliberately parked](https://github.com/sneikki/brainpick/blob/main/docs/reference/adr/pypi-first-release.md)
-until there is npm-side demand; the engine itself is a full native peer:
+This fork uses Python (`packages/python`) as its sole engine; `packages/webui`
+is the web UI and `packages/desktop` is a decoupled client spawning
+`brainpick`. The npm registry publish is
+[deliberately parked](https://github.com/sneikki/brainpick/blob/main/docs/reference/adr/pypi-first-release.md):
 
 ```bash
 cd packages/python && uv run brainpick serve --root ../../docs --open   # Python
-npm run build -w packages/node && node packages/node/dist/cli.js serve --root docs --open   # Node
 ```
 
 
@@ -322,10 +369,9 @@ for early testers. The vision is committed in
 [`_vision.md`](https://github.com/sneikki/brainpick/blob/main/_vision.md);
 the milestones (Ensilento → Kaksoisveto → Hologrammi) landed. Upstream's
 `brainpick` pip package is [published on PyPI](https://pypi.org/project/brainpick/)
-as of v0.1; this fork publishes nothing yet and installs from git. The npm
-publish is
-[parked by ADR](https://github.com/sneikki/brainpick/blob/main/docs/reference/adr/pypi-first-release.md);
-the Node engine ships in-repo as a native peer until npm-side demand shows up.
+as of v0.1; this fork publishes nothing yet and installs from git. The npm publish is
+[parked by ADR](https://github.com/sneikki/brainpick/blob/main/docs/reference/adr/pypi-first-release.md),
+and this fork removed the Node engine — Python is the sole engine here.
 
 
 ## Siblings

@@ -19,7 +19,7 @@ from brainpick.mcp_server import (
 )
 from brainpick.serve.state import ServeState
 
-from conftest import prepend_path, stage_fake_henxels, stage_t3_export
+from conftest import isolate_user_bin, prepend_path, stage_fake_henxels, stage_t3_export
 
 NEW_DOC = (
     "---\ntype: Concept\ntitle: Uusi kivi\ndescription: A new rock.\n---\n\n"
@@ -676,6 +676,7 @@ def test_write_henxels_missing_warns(kotiaurinko, monkeypatch, tmp_path):
     empty = tmp_path / "emptybin"
     empty.mkdir()
     monkeypatch.setenv("PATH", str(empty))
+    isolate_user_bin(monkeypatch, tmp_path / "nohome")
     state = make_state(kotiaurinko)
     result = write_payload(state, "uusi-kivi.md", NEW_DOC)
     assert result["ok"] is True
@@ -683,12 +684,76 @@ def test_write_henxels_missing_warns(kotiaurinko, monkeypatch, tmp_path):
     assert (kotiaurinko / "uusi-kivi.md").is_file()
 
 
+def test_write_henxels_found_in_user_bin_when_path_is_stripped(kotiaurinko, monkeypatch, tmp_path):
+    """A harness that spawns `brainpick mcp` with PATH=/usr/bin:/bin hides a
+    `uv tool install henxels` (~/.local/bin) — the guard used to shrug and
+    accept every write with a warning. It must look there itself."""
+    (kotiaurinko / "henxels.yaml").write_text("henxels: []\n", encoding="utf-8")
+    home = tmp_path / "home"
+    stage_fake_henxels(home / ".local" / "bin", "found in user bin")
+    empty = tmp_path / "emptybin"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+    isolate_user_bin(monkeypatch, home)
+    state = make_state(kotiaurinko)
+
+    result = write_payload(state, "uusi-kivi.md", NEW_DOC)
+    assert result["ok"] is False
+    assert result["instruction"].strip() == "found in user bin"
+    assert not (kotiaurinko / "uusi-kivi.md").exists()
+
+
+def test_write_henxels_contract_at_repo_root_governs_bundle(monkeypatch, tmp_path):
+    """The brain-template layout: henxels.yaml beside _brain/, not inside it.
+    The guard used to look only at the bundle root, find nothing, and skip
+    the referee entirely — every write passed. It must find the repo-root
+    contract and run the check from there with a repo-relative path."""
+    import shutil as _shutil
+    from conftest import FIXTURE_BUNDLES
+
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    bundle = repo / "_brain"
+    _shutil.copytree(FIXTURE_BUNDLES / "kotiaurinko", bundle)
+    (repo / "henxels.yaml").write_text("henxels: []\n", encoding="utf-8")
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    if os.name == "nt":  # pragma: no cover - mirrors stage_fake_henxels
+        (bin_dir / "henxels.bat").write_text("@echo off\r\necho %cd% %2\r\nexit /b 1\r\n")
+    else:
+        fake = bin_dir / "henxels"
+        fake.write_text('#!/bin/sh\necho "$(pwd) $2"\nexit 1\n')
+        fake.chmod(0o755)
+    monkeypatch.setenv("PATH", prepend_path(os.environ["PATH"], bin_dir))
+    state = make_state(bundle)
+
+    result = write_payload(state, "uusi-kivi.md", NEW_DOC)
+    assert result["ok"] is False
+    cwd, _, checked = result["instruction"].strip().partition(" ")
+    assert os.path.realpath(cwd) == os.path.realpath(repo)      # ran from the contract's dir
+    assert checked.replace("\\", "/") == "_brain/uusi-kivi.md"  # repo-relative target
+    assert not (bundle / "uusi-kivi.md").exists()
+
+
 # -- brain_show (spec/95): the 6th tool — ephemeral presentations, not write-gated --
 
 
-def test_show_payload_reports_shown_dropped_seq_and_hint(kotiaurinko):
+def _no_server(monkeypatch, reason="[Errno 111] Connection refused"):
+    """Make brain_show's proxy attempt behave as if no `brainpick serve` is
+    listening — every existing local-fallback test needs this so it doesn't
+    silently depend on whatever happens to be bound to 127.0.0.1:4747 on the
+    machine running the suite (spec/95 follow-up: the stdio MCP process has no
+    server of its own to ask, so it must genuinely try one over HTTP first)."""
+    def fake_post_show(base_url, body, token=None):
+        return None, f"no brainpick server at {base_url} — start one with 'brainpick serve' ({reason})", True
+    monkeypatch.setattr("brainpick.cli.post_show", fake_post_show)
+
+
+def test_show_payload_reports_shown_dropped_seq_and_hint(kotiaurinko, monkeypatch):
     from brainpick.mcp_server import show_payload
 
+    _no_server(monkeypatch)
     state = make_state(kotiaurinko)
     queue = state.subscribe()
     result = show_payload(state, nodes=["aurinko.md", "ei-ole"], annotation="hi")
@@ -696,25 +761,111 @@ def test_show_payload_reports_shown_dropped_seq_and_hint(kotiaurinko):
     assert result["shown"] == 1
     assert result["dropped"] == ["ei-ole"]
     assert result["seq"] == 1
-    # the exact hint — pinned so the Node twin stays byte-identical (cross-engine parity)
+    # the exact hint — pinned so the Node twin stays byte-identical (cross-engine parity),
+    # aside from the trailing no-server caveat (Python-only for now, see mcp_server.py)
     assert result["hint"] == (
         "showing 1 node(s) live in every open UI — "
         "call brain_show again to change it, or with clear:true to dismiss. (dropped 1: ei-ole)"
+        " No brainpick serve is running for this bundle, so nothing is actually visible yet"
+        " — start one with `brainpick serve --root <bundle>`."
     )
-    # it broadcasts (the open UIs light up), and never writes / compiles
+    # local fallback still updates its own (UI-less) state so the CLI/tests can introspect it
     assert [name for name, _, _ in drain(queue)] == ["brain.show"]
     assert state.seq == 1
 
 
-def test_show_payload_clear_has_a_dedicated_hint(kotiaurinko):
+def test_show_payload_clear_has_a_dedicated_hint(kotiaurinko, monkeypatch):
     from brainpick.mcp_server import show_payload
 
+    _no_server(monkeypatch)
     state = make_state(kotiaurinko)
     result = show_payload(state, clear=True)
     assert result == {
         "ok": True, "shown": 0, "dropped": [], "seq": 1,
-        "hint": "cleared — every open UI dropped its spotlight and caption.",
+        "hint": ("cleared — every open UI dropped its spotlight and caption."
+                 " No brainpick serve is running for this bundle, so nothing is actually visible yet"
+                 " — start one with `brainpick serve --root <bundle>`."),
     }
+
+
+def test_show_payload_proxies_to_a_running_server_and_never_touches_local_state(kotiaurinko, monkeypatch):
+    """The actual bug fix: when a `brainpick serve` answers, brain_show must use
+    ITS response (a real broadcast to a real UI) and leave the stdio process's
+    own orphaned state untouched — no local seq bump, no local broadcast."""
+    from brainpick.mcp_server import show_payload
+
+    calls = []
+
+    def fake_post_show(base_url, body, token=None):
+        calls.append((base_url, body, token))
+        return {"ok": True, "shown": 2, "dropped": [], "seq": 7}, None, False
+
+    monkeypatch.setattr("brainpick.cli.post_show", fake_post_show)
+    state = make_state(kotiaurinko)
+    queue = state.subscribe()
+
+    result = show_payload(state, nodes=["aurinko.md", "kuu"], annotation="hi", mode="brain")
+
+    assert result == {
+        "ok": True, "shown": 2, "dropped": [], "seq": 7,
+        "hint": "showing 2 node(s) live in every open UI — "
+                "call brain_show again to change it, or with clear:true to dismiss.",
+    }
+    assert len(calls) == 1
+    base_url, body, token = calls[0]
+    assert base_url == "http://127.0.0.1:4747"  # the bundle's default [serve] config
+    assert body == {"nodes": ["aurinko.md", "kuu"], "annotation": "hi", "mode": "brain"}
+    assert token is None  # no token configured for this fixture bundle
+    # the orphaned local state was never touched — the real server did the broadcasting
+    assert drain(queue) == []
+    assert state.presentation_seq == 0
+
+
+def test_show_payload_normalizes_a_wildcard_bind_to_a_connectable_host(kotiaurinko, monkeypatch):
+    """A server can bind 0.0.0.0 (everywhere); a client can't connect TO that
+    address — must resolve to 127.0.0.1 before POSTing, same as `brainpick show`."""
+    from brainpick.config import load_config
+    from brainpick.mcp_server import show_payload
+    from brainpick.serve.state import ServeState
+
+    calls = []
+    monkeypatch.setattr(
+        "brainpick.cli.post_show",
+        lambda base_url, body, token=None: (calls.append(base_url), ({"ok": True, "shown": 0, "dropped": [], "seq": 1}, None, False))[1],
+    )
+    config = load_config(kotiaurinko)
+    config.serve.host = "0.0.0.0"
+    state = ServeState(kotiaurinko, config)
+    state.load()
+
+    show_payload(state, clear=True)
+
+    assert calls == ["http://127.0.0.1:4747"]
+
+
+def test_show_payload_reports_a_server_side_rejection_without_touching_local_state(kotiaurinko, monkeypatch):
+    """A running server that REJECTS the presentation (e.g. a bad bearer token
+    on a non-local bind) must surface as an error, never silently paper over it
+    by falling back to updating the orphaned local state — that would hide a
+    real misconfiguration behind a false 'ok'."""
+    from brainpick.mcp_server import show_payload
+
+    def fake_post_show(base_url, body, token=None):
+        return None, "the server rejected the presentation (401): auth required", False
+
+    monkeypatch.setattr("brainpick.cli.post_show", fake_post_show)
+    state = make_state(kotiaurinko)
+    queue = state.subscribe()
+
+    result = show_payload(state, nodes=["aurinko.md"])
+
+    assert result == {
+        "ok": False, "dropped": [],
+        "error": "the server rejected the presentation (401): auth required",
+        "hint": "a brainpick serve is running but rejected the presentation — fix the error above, then try again.",
+    }
+    assert drain(queue) == []
+    assert state.presentation_seq == 0
 
 
 def test_brain_show_registered_as_sixth_tool_even_when_writes_refused(kotiaurinko):
@@ -726,9 +877,12 @@ def test_brain_show_registered_as_sixth_tool_even_when_writes_refused(kotiaurink
     # write_refusal is set, yet brain_show is present — a presentation is not a write
     server = create_mcp_server(state, write_refusal="writes off")
     tools = asyncio.run(server.list_tools())
+    # brain_contract is read-only and always exposed (spec/100): a bundle that cannot
+    # be read is exactly when an agent needs to ask what was expected. The sync verbs
+    # are absent because [serve] git defaults to off.
     assert {t.name for t in tools} == {
         "brain_overview", "brain_search", "brain_read",
-        "brain_neighbors", "brain_write", "brain_show",
+        "brain_neighbors", "brain_write", "brain_show", "brain_contract",
     }
 
 
@@ -773,3 +927,93 @@ def test_query_log_writes_one_raw_line_per_search(tmp_path, monkeypatch):
     assert lines[0]["hits"] == ["journals/2026-09-09.md"] and lines[0]["used_modes"] == ["keyword", "semantic"]
     monkeypatch.setenv("BRAINPICK_QUERY_LOG", "0")
     assert log_query(sid, "nuutti-brain", request, result) is None
+
+
+def test_sync_tools_appear_only_at_their_serve_git_level(kotiaurinko):
+    """spec/100 + spec/105: the ladder off|status|sync|contribute|push. A tool outside the level is ABSENT
+    from tools/list — an unavailable capability is invisible, not a runtime refusal."""
+    import asyncio
+
+    from brainpick.mcp_server import create_mcp_server
+
+    def names(level):
+        state = make_state(kotiaurinko)
+        state.config.serve.git = level
+        return {t.name for t in asyncio.run(create_mcp_server(state).list_tools())}
+
+    assert not {"brain_status", "brain_sync", "brain_push"} & names("off")
+    assert "brain_status" in names("status")
+    assert not {"brain_sync", "brain_push"} & names("status")
+    assert {"brain_status", "brain_sync"} <= names("sync")
+    assert not {"brain_contribute", "brain_submit", "brain_push"} & names("sync")
+    # spec/105: contribute sits below push — nothing on it writes a remote the agent does not own
+    assert {"brain_status", "brain_sync", "brain_contribute", "brain_submit"} <= names("contribute")
+    assert "brain_push" not in names("contribute")
+    assert {"brain_status", "brain_sync", "brain_contribute", "brain_submit", "brain_push"} <= names("push")
+
+
+def test_overview_update_notice_is_absent_without_one_and_leads_the_hint_with_one(kotiaurinko):
+    state = make_state(kotiaurinko)
+    plain = overview_payload(state)
+    assert "update" not in plain
+    state.update = {"current": "0.5.0", "latest": "0.6.0", "hint": "pip install -U brainpick"}
+    noticed = overview_payload(state)
+    assert noticed["update"] == state.update
+    assert noticed["hint"].startswith("brainpick 0.6.0 is available (you run 0.5.0): pip install -U brainpick.")
+
+
+# -- freshness (spec/70 Freshness) -----------------------------------------------------
+
+def test_read_tools_adopt_an_out_of_process_compile(kotiaurinko):
+    """A brain is shared memory: git pull / CLI compile / another agent change the
+    bundle from outside this process, and every tool must observe the artifacts on
+    disk rather than the snapshot taken when the server started."""
+    from brainpick.compile.pipeline import run_compile
+
+    state = make_state(kotiaurinko)
+    before = overview_payload(state)["counts"]["docs"]
+
+    (kotiaurinko / "uusi.md").write_text(NEW_DOC, encoding="utf-8")
+    run_compile(kotiaurinko)  # "another process" compiled behind our back
+
+    assert overview_payload(state)["counts"]["docs"] == before + 1
+    assert any(h["path"] == "uusi.md" for h in search_payload(state, "Uusi kivi")["hits"])
+    assert read_payload(state, "uusi.md")["path"] == "uusi.md"
+    # uusi.md links to kuu.md, so the new doc is a neighbour of the old one
+    assert any(n["path"] == "uusi.md" for n in neighbors_payload(state, "kuu.md")["nodes"])
+
+
+def test_adoption_emits_the_delta_so_live_clients_resync(kotiaurinko):
+    """Adoption is the same transition the watcher performs — subscribers see it."""
+    from brainpick.compile.pipeline import run_compile
+
+    state = make_state(kotiaurinko)
+    queue = state.subscribe()
+    (kotiaurinko / "uusi.md").write_text(NEW_DOC, encoding="utf-8")
+    run_compile(kotiaurinko)
+
+    overview_payload(state)
+    ((name, _event_id, data),) = drain(queue)
+    assert name == "graph.delta"
+    assert "uusi.md" in json.loads(data)["cause"]["paths"]
+
+
+def test_adoption_is_read_cheap_when_nothing_changed(kotiaurinko, monkeypatch):
+    """An unchanged seq is a stat and a compare — never a reload, never a compile."""
+    state = make_state(kotiaurinko)
+
+    def explode():
+        raise AssertionError("reload_artifacts must not run when seq is unchanged")
+
+    monkeypatch.setattr(state, "reload_artifacts", explode)
+    overview_payload(state)
+    search_payload(state, "kuu")
+    read_payload(state, "kuu.md")
+
+
+def test_adoption_never_compiles_a_stale_bundle(kotiaurinko):
+    """The manifest is the handoff: sources changed without a compile stay unseen."""
+    state = make_state(kotiaurinko)
+    before = overview_payload(state)["counts"]["docs"]
+    (kotiaurinko / "uusi.md").write_text(NEW_DOC, encoding="utf-8")  # no compile
+    assert overview_payload(state)["counts"]["docs"] == before

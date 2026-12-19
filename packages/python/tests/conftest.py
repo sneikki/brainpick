@@ -11,12 +11,24 @@ SPEC = REPO_ROOT / "spec"
 FIXTURE_BUNDLES = SPEC / "fixtures" / "bundles"
 EXPECTED = SPEC / "fixtures" / "expected"
 
+# spec/80 [update] check: the new-version lookup never runs under test — no
+# suite may depend on pypi being reachable, and no golden may carry the line.
+os.environ.setdefault("BRAINPICK_UPDATE_CHECK", "false")
+
 
 @pytest.fixture
 def kotiaurinko(tmp_path: Path) -> Path:
     """A disposable copy of the kotiaurinko fixture bundle."""
     dst = tmp_path / "kotiaurinko"
     shutil.copytree(FIXTURE_BUNDLES / "kotiaurinko", dst)
+    return dst
+
+
+@pytest.fixture
+def kotiaivot(tmp_path: Path) -> Path:
+    """A disposable copy of the kotiaivot fixture brain (spec/85 skills fixture)."""
+    dst = tmp_path / "kotiaivot"
+    shutil.copytree(FIXTURE_BUNDLES / "kotiaivot", dst)
     return dst
 
 
@@ -56,6 +68,18 @@ def stage_fake_henxels(bin_dir: Path, message: str, exit_code: int = 1) -> Path:
         fake.write_text(f"#!/bin/sh\necho '{message}'\nexit {exit_code}\n")
         fake.chmod(0o755)
     return bin_dir
+
+
+def isolate_user_bin(monkeypatch, home: Path) -> None:
+    """Point every per-user launcher dir the write-guard falls back to
+    (`find_henxels`) at `home`, so a developer's real `~/.local/bin/henxels`
+    cannot leak into a test that asserts the CLI is absent."""
+    home.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("XDG_BIN_HOME", str(home / ".local" / "bin"))
+    monkeypatch.setenv("APPDATA", str(home / "AppData" / "Roaming"))
+    monkeypatch.setenv("LOCALAPPDATA", str(home / "AppData" / "Local"))
 
 
 def prepend_path(env_path: str, bin_dir: Path) -> str:

@@ -1,4 +1,5 @@
 """CLI wiring: the serve/mcp/compile/init/doctor subcommands exist and describe themselves."""
+import subprocess
 import io
 import json
 
@@ -41,6 +42,43 @@ def test_flags_are_registered(capsys):
     with pytest.raises(SystemExit):
         main(["doctor", "--help"])
     assert "--root" in capsys.readouterr().out
+
+
+def test_serve_root_may_be_a_repo_root_above_the_bundle(tmp_path, monkeypatch):
+    """spec/80, same as compile/doctor/mcp: --root can be the repo root, with
+    brainpick.toml's [bundle] root pointing down at the actual bundle — not
+    just the bundle directory itself. Regression for the 2026-09-10 incident:
+    `brainpick serve --root <bundle>` silently never read the repo-root
+    brainpick.toml (no exclude, no [brain] config), while every other
+    subcommand resolved it correctly via the same resolve_bundle.
+
+    And for the follow-on incident that fix caused: build_app joins
+    `root / [bundle] root` ITSELF, so _cmd_serve must hand it the raw --root.
+    Pre-resolving with resolve_bundle() applied [bundle] root twice and served
+    `<repo>/_brain/_brain` — a path that does not exist — so the UI showed one
+    generated index and nothing else, with T2 reported off. The Node engine
+    passes the raw root to buildApp; this asserts the Python CLI matches."""
+    (tmp_path / "brainpick.toml").write_text(
+        '[bundle]\nroot = "_brain"\nexclude = ["raw/*"]\n', encoding="utf-8",
+    )
+    bundle = tmp_path / "_brain"
+    bundle.mkdir()
+    (bundle / "index.md").write_text("# Brain\n", encoding="utf-8")
+    (bundle / "raw").mkdir()
+    (bundle / "raw" / "notes.md").write_text("scratch\n", encoding="utf-8")
+
+    calls = []
+    monkeypatch.setattr("brainpick.serve.app.build_app", lambda root, config: calls.append((root, config)))
+    monkeypatch.setattr("uvicorn.run", lambda *a, **k: None)
+
+    main(["serve", "--root", str(tmp_path), "--port", "0"])
+
+    assert len(calls) == 1
+    passed_root, config = calls[0]
+    # build_app joins [bundle] root itself — hand it the repo root, undescended.
+    assert passed_root == tmp_path.resolve()
+    assert (passed_root / config.bundle.root).resolve() == bundle.resolve()
+    assert config.bundle.exclude == ["raw/*"]  # the repo-root brainpick.toml was actually read
 
 
 # -- the four query mirrors (spec/70 payloads in the terminal) --------------------
@@ -213,7 +251,8 @@ def test_cli_register_add_list_remove(kotiaurinko, tmp_path, monkeypatch, capsys
     assert main(["register", str(kotiaurinko), "--alias", "sun", "--user"]) == 0
     out = capsys.readouterr().out
     assert "sun" in out and "registered" in out and str(registry) in out
-    assert 'role = "user"' in registry.read_text(encoding="utf-8")
+    # --user is accepted, but the canonical role is written (spec/75)
+    assert 'role = "cortex"' in registry.read_text(encoding="utf-8")
 
     assert main(["register"]) == 0  # no PATH → list
     listing = capsys.readouterr().out
@@ -290,3 +329,40 @@ def test_cli_mcp_root_honours_bundle_root(kotiaurinko):
     brain_set = resolve_brain_set([str(repo)], cwd=repo)
     assert [b.root for b in brain_set.brains] == [kotiaurinko]
     assert not brain_set.federated
+
+
+def test_compile_prints_the_update_notice_when_one_is_known(kotiaurinko, capsys, monkeypatch):
+    """spec/80: one line on compile output, only when something newer is known."""
+    import brainpick.compile.pipeline as pipeline
+
+    assert main(["compile", "--root", str(kotiaurinko)]) == 0
+    assert "is available" not in capsys.readouterr().out  # the suite runs with the check off
+
+    def fake_check(impl, current, **_kwargs):
+        return {"current": current, "latest": "9.9.9", "hint": "pip install -U brainpick"}
+
+    monkeypatch.setattr(pipeline, "check_for_update", fake_check)
+    assert main(["compile", "--root", str(kotiaurinko)]) == 0
+    out = capsys.readouterr().out
+    assert "note: brainpick 9.9.9 is available" in out and "pip install -U brainpick" in out
+
+
+def test_cli_register_resolves_a_repo_root_to_its_bundle(kotiaurinko, tmp_path, monkeypatch, capsys):
+    # `register REPO` where REPO/brainpick.toml points at a subdirectory bundle must
+    # store the bundle (repo + bundle_path), like `mcp --root REPO` resolves it — or
+    # the registry-mode server compiles the whole repo as the brain and serves every
+    # .md in it, with its config read from nowhere.
+    from brainpick.federation import entry_root, load_registry
+
+    registry = tmp_path / "brains.toml"
+    monkeypatch.setenv("BRAINPICK_REGISTRY", str(registry))
+    repo = kotiaurinko.parent
+    (repo / "brainpick.toml").write_text('[bundle]\nroot = "kotiaurinko"\n', encoding="utf-8")
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)  # repo + bundle_path needs a repo above
+    assert main(["register", str(repo), "--cortex"]) == 0
+    capsys.readouterr()
+    entries = load_registry(registry)
+    assert entries[0]["bundle_path"] == "kotiaurinko"
+    assert entry_root(entries[0]) == kotiaurinko.resolve()
+    assert main(["register", str(repo), "--remove"]) == 0  # the same spelling removes it
+    assert load_registry(registry) == []

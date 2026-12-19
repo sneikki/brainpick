@@ -34,7 +34,6 @@ jobs:
         run: node scripts/check-desktop-version.mjs "${{ github.event.inputs.version || github.ref_name }}"
       - run: npm run build -w packages/webui
       - run: node scripts/sync-ui.mjs
-      - run: npm run build -w packages/node
       - run: npm run build -w packages/desktop
       # One tarball with paths preserved relative to the repo root, so the
       # consuming job's extract is a single unambiguous `tar xzf` at repo
@@ -42,7 +41,7 @@ jobs:
       # behavior for a multi-path upload, which this workflow can't
       # exercise for real before Tom's first tag push.
       - name: package the shared build output
-        run: tar czf engine-dist.tar.gz packages/node/dist packages/node/static packages/desktop/dist
+        run: tar czf engine-dist.tar.gz packages/desktop/dist
       - uses: actions/upload-artifact@v4
         with:
           name: engine-dist

@@ -20,11 +20,24 @@ from brainpick.core.frontmatter import split_frontmatter
 from brainpick.core.links import extract_links
 
 PROBE_TIMEOUT = 0.3  # seconds; a miss must never make init feel slow
+# spec/30: multilingual first — a brain is written in the languages its owner thinks
+# in, and `koirien nimet` must find "dog names"; an English-only model returns noise.
 PREFERRED_EMBEDDING_MODELS = (
+    "bge-m3",
+    "snowflake-arctic-embed2",
     "nomic-embed-text",
     "mxbai-embed-large",
-    "snowflake-arctic-embed2",
-    "bge-m3",
+)
+PULL_HINT = "ollama pull bge-m3"
+# Known English-only families (spec/30): init/doctor name them so a non-English
+# brain learns it before the first compile, not from an empty search.
+ENGLISH_ONLY_MODELS = (
+    "nomic-embed-text",
+    "mxbai-embed-large",
+    "all-minilm",
+    "bge-small-en",
+    "bge-base-en",
+    "bge-large-en",
 )
 DEFAULT_OLLAMA = "http://127.0.0.1:11434"
 DEFAULT_OPENAI_COMPATIBLE = (
@@ -123,12 +136,20 @@ def _get_json(url: str) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def is_english_only(model: str | None) -> bool:
+    """True when `model` belongs to a known English-only family (spec/30)."""
+    if not model:
+        return False
+    lowered = model.lower()
+    return any(family in lowered for family in ENGLISH_ONLY_MODELS)
+
+
 def _pick_embedding_model(names: list[str]) -> str | None:
-    embeddable = [name for name in names if "embed" in name.lower()]
-    for preferred in PREFERRED_EMBEDDING_MODELS:
-        for name in embeddable:
-            if preferred in name:
+    for preferred in PREFERRED_EMBEDDING_MODELS:  # the list knows bge-m3 embeds
+        for name in names:
+            if preferred in name.lower():
                 return name
+    embeddable = [name for name in names if "embed" in name.lower()]
     return embeddable[0] if embeddable else None
 
 
@@ -213,3 +234,43 @@ def detect_henxels(root: str | Path) -> Path | None:
 
 def henxels_on_path() -> bool:
     return shutil.which("henxels") is not None
+
+
+def _user_bin_dirs() -> list[Path]:
+    """Where `uv tool install` / `pipx install` drop launchers when the caller's
+    PATH does not say — `~/.local/bin` (XDG_BIN_HOME first) on POSIX, the
+    Python `Scripts` dir on Windows. These are the places the harness that
+    spawned `brainpick mcp` with a minimal PATH tends to have forgotten."""
+    dirs: list[Path] = []
+    xdg = os.environ.get("XDG_BIN_HOME")
+    if xdg:
+        dirs.append(Path(xdg))
+    home = Path.home()
+    dirs.append(home / ".local" / "bin")
+    if os.name == "nt":
+        appdata = os.environ.get("APPDATA")
+        if appdata:
+            dirs.append(Path(appdata) / "Python" / "Scripts")
+        local = os.environ.get("LOCALAPPDATA")
+        if local:
+            dirs.append(Path(local) / "Programs" / "Python" / "Scripts")
+    return dirs
+
+
+def find_henxels(env: Mapping[str, str] | None = None) -> str | None:
+    """The henxels executable: PATH first, then the per-user launcher dirs.
+
+    The MCP server is often spawned by a harness with a stripped PATH
+    (`/usr/bin:/bin`) in which a `uv tool install henxels` is invisible,
+    and a guard that silently accepts every write in that case is worse
+    than no guard — so look where the launcher actually lives before
+    giving up."""
+    path = None if env is None else env.get("PATH")
+    found = shutil.which("henxels", path=path)
+    if found:
+        return found
+    for candidate_dir in _user_bin_dirs():
+        found = shutil.which("henxels", path=str(candidate_dir))
+        if found:
+            return found
+    return None

@@ -4,7 +4,7 @@ about: concept
 title: Agent integrations
 description: How brainpick meets agents where they live — a shipped Agent Skill, one-command integrations for each harness, four CLI query mirrors, and an AGENTS.md brain report that teaches graph-before-grep.
 tags: [agents]
-timestamp: 2026-09-11T08:00:32Z
+timestamp: 2026-12-19T21:30:00Z
 ---
 
 # Agent integrations
@@ -47,6 +47,16 @@ editing settings for you:
 - **`agents-md`** ensures an `AGENTS.md` exists (the one place integrate may create a
   file), installs the report markers, and compiles so the block fills.
 
+Every target also installs [the brain ritual](brain-ritual.md) below the
+report — the four habits that make the brain shared memory: pull and compile
+at session start, consult before grepping, record while working, commit and
+push before finishing. The skill says the same, so a harness that loads
+skills but not AGENTS.md hears it too.
+
+In a brain, the harness targets also write one pointer stub per skill that
+declares `export: agent-skill` — `<skills dir>/<stem>/SKILL.md`, front matter
+plus "read it in the brain" ([Skills](skills.md)) — so a procedure fires on its
+trigger even in a session that never opened the brain.
 Every target takes `--dry-run` to preview without writing, and detects the repo root
 so the skill lands beside the code, not inside the bundle. It reuses the same MCP
 snippets [onboarding](onboarding.md) hands out — which also teach the one-entry
@@ -78,5 +88,21 @@ When an `AGENTS.md` carries the markers
 refreshes the block between them — same hash-stamped fence mechanics as the generated
 index. The report is deterministic and byte-identical across engines: a
 graph-before-grep directive, the counts, the tier status, the top hub documents by
-total degree, the orphans, and the bundle root. Compile only *refreshes* an existing
+total degree, the orphans, and the bundle root. In a brain two sections join
+them, each present only when the bundle holds at least one entry: `Conventions
+(these apply to you):` — every `type: convention` doc as `Title (path) —
+description`, sorted by path ([Conventions](conventions.md)) — and, below it,
+`Skills (read before improvising):` ([Skills](skills.md)); the rules sit on
+the page a harness loads before it calls any tool. Compile only *refreshes* an existing
 block; it never creates the file, and unmarked `AGENTS.md` files are never touched.
+The `Bundle root:` line doubles as the block's ownership claim: compile looks in
+the bundle's own `AGENTS.md` and in the one at the git root above it, but writes
+only a block that names the bundle being compiled (or the fresh placeholder,
+which the first compile claims). A block naming another bundle — the repo's own
+brain, when what is being compiled is a scratch bundle under `_temp/` — is left
+byte-for-byte alone with a warning naming both.
+Two lines are deliberately outside that determinism: when a newer brainpick is
+published, an `Engine:` line names it and the upgrade command
+([Update notice](update-notice.md)); when releases have happened since the
+brain was last compiled, or its brain format is behind, a `What's new:` line
+names the command to run ([What's new notice](whats-new.md)).

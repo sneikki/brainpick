@@ -32,12 +32,17 @@ jobs:
           # Full history: the exporter bakes the timeline + every doc version
           # (the time machine); a shallow clone would bake a one-commit past.
           fetch-depth: 0
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: sync python engine
+        working-directory: packages/python
+        run: uv sync
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run build -w packages/node
       - name: build the static snapshot of the docs brain
         run: node scripts/build-static-site.mjs --out _temp/dist/static-site
       - uses: actions/configure-pages@v5

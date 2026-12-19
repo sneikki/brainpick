@@ -2,8 +2,8 @@
  * Chunk 1.5-E, THIRD FLIGHT (run 29143029457): the real Ubuntu failure was
  * `onnxruntime-node/bin/napi-v6/linux/x64/libonnxruntime_providers_tensorrt.so`
  * surviving pruning — a NESTED onnxruntime-node copy at a different N-API
- * version than the top-level one (packages/node's own
- * @huggingface/transformers pins 1.24.3, which ships napi-v6) that the old
+ * version than the top-level one (a nested
+ * @huggingface/transformers pin, which ships napi-v6) that the old
  * hardcoded "napi-v3" walk silently skipped. Reproduces that exact shape
  * against a real tmpdir tree (mirrors the Rust side's own tempfile-based
  * fake-staged-tree tests, per Chunk 1.5-A) rather than trusting the pure

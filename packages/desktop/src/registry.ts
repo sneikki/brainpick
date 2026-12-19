@@ -4,7 +4,7 @@
  * repo root itself), port, enabled. Loading is forgiving (a malformed entry
  * is dropped, not fatal — the rest of the registry still loads); writing is
  * atomic and canonical, so `git diff`-ing a hand edit stays readable. */
-import { generateBundleId } from "brainpick";
+import { generateBundleId } from "./engineCompat";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -16,7 +16,7 @@ export const REGISTRY_FILE = "brains.toml";
 export const DEFAULT_PORT_BASE = 4750; // one above the engine's own default (spec/80 serve.port)
 export const DEFAULT_HOST = "127.0.0.1";
 
-// Mirrors the engine's own LOCAL_HOSTS set (packages/node/src/serve/app.ts) —
+// Mirrors the engine's own LOCAL_HOSTS set —
 // "0.0.0.0" is deliberately absent: binding it opts a brain into the LAN.
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "::1", ""]);
 

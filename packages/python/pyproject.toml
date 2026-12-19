@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "brainpick"
-version = "0.4.0"
+version = "0.8.8"
 description = "A turn-key brain stack for agents: compile an OKF markdown bundle into a queryable, servable, visualizable brain."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -55,7 +55,7 @@ brainpick = "brainpick.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-brainpick = ["_static/**/*", "_skill/SKILL.md"]
+brainpick = ["_static/**/*", "_skill/SKILL.md", "_ritual/RITUAL.md", "_releases/releases.yaml"]
 
 [tool.ruff]
 line-length = 110

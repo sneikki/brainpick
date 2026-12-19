@@ -137,7 +137,7 @@ function compileAndStageT3(bundle: string): void {
 /**
  * The static-export leg: a fifth fixture copy gets a REAL two-commit git
  * history (so the exporter bakes a timeline and doc versions), is baked by
- * scripts/build-static-site.mjs via the NODE engine, and is served by the
+ * scripts/build-static-site.mjs via the Python engine, and is served by the
  * deliberately dumb e2e/static-server.mjs — GitHub Pages semantics, no
  * brainpick process behind the page. static.spec.ts runs against it.
  */
@@ -157,19 +157,6 @@ function buildStaticSite(tmpDir: string): { site: string; bundle: string } {
   appendFileSync(path.join(bundle, 'aurinko.md'), '\nThe sun grew a sentence for the time machine.\n');
   git('-c', 'user.email=e2e@brainpick.test', '-c', 'user.name=e2e', 'add', '.');
   git('-c', 'user.email=e2e@brainpick.test', '-c', 'user.name=e2e', 'commit', '-m', 'the sun changes');
-
-  // The exporter runs the node engine; e2e CI only sets the python one up.
-  const nodeCli = path.join(repoRoot, 'packages', 'node', 'dist', 'cli.js');
-  if (!existsSync(nodeCli)) {
-    const build = spawnSync('npm', ['run', 'build', '-w', 'packages/node'], {
-      cwd: repoRoot,
-      stdio: 'pipe',
-      encoding: 'utf-8',
-    });
-    if (build.status !== 0) {
-      throw new Error(`node engine build failed:\n${build.stdout ?? ''}\n${build.stderr ?? ''}`);
-    }
-  }
 
   const site = path.join(tmpDir, 'static-site');
   const bake = spawnSync(

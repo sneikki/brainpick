@@ -42,6 +42,10 @@ def build_graph(docs: list[Document]) -> dict:
                 collapsed[key][0] += 1
             else:
                 collapsed[key] = [1, link.text]
+        # a skill's declared prerequisites are authored edges (spec/20): count 1,
+        # the target's title as label
+        for target in doc.depends_on:
+            collapsed.setdefault((doc.path, target, "depends_on"), [1, by_path[target].title])
         for ghost in doc.ghosts:
             ghosts.append({"source": doc.path, "target": ghost.target})
 
@@ -135,6 +139,7 @@ def build_docs_records(docs: list[Document]) -> list[dict]:
         records.append({
             "about": doc.about,
             "description": doc.description,
+            "half_life": doc.half_life,
             "path": doc.path,
             "reserved": doc.reserved,
             "sha256": doc.sha256,
@@ -201,12 +206,18 @@ def top_ghosts(graph: dict, limit: int = 5) -> list[dict]:
 def render_report_block(
     graph: dict, tiers: dict, bundle_root: str = ".",
     similarity_gaps: list[dict] | None = None,
+    skills: dict | None = None,
+    update: dict | None = None,
+    whats_new: dict | None = None,
+    conventions: dict | None = None,
 ) -> str:
     """The AGENTS.md brain report body (spec/20): a graph-before-grep directive,
     counts, tier status, the top-5 hub docs by total degree, orphans (<= 5),
     the top-5 ghost queue by reference count, the top-5 similarity-gap pairs
     (spec/45, omitted entirely — not an empty section — when
-    `similarity_gaps` is None, i.e. the artifact doesn't exist), and the
+    `similarity_gaps` is None, i.e. the artifact doesn't exist), the skills
+    section (spec/85, present only when the bundle holds at least one skill —
+    orientation-time visibility is what makes an agent use them), and the
     bundle root. Deterministic; cross-engine byte-identical."""
     stats = graph.get("stats", {})
     nodes = graph.get("nodes", [])
@@ -254,7 +265,31 @@ def render_report_block(
         else:
             lines.append("  - (none)")
 
+    rules = conventions["conventions"] if conventions else []
+    if rules:  # spec/85: a rule constrains every act — listed before the procedures
+        lines.append("- Conventions (these apply to you):")
+        for rule in rules:
+            entry = f"  - {rule['title']} ({rule['path']})"
+            if rule["description"]:
+                entry += f" — {rule['description']}"
+            lines.append(entry)
+    listed = skills["skills"] if skills else []
+    if listed:
+        lines.append("- Skills (read before improvising):")
+        for skill in listed:
+            entry = f"  - {skill['title']} ({skill['path']})"
+            if skill["description"]:
+                entry += f" — {skill['description']}"
+            lines.append(entry)
+            if skill["tools"]:
+                lines.append(f"    · tools: {', '.join(skill['tools'])}")
+
     lines.append(f"- Bundle root: {bundle_root}")
+    if update is not None:  # spec/80: the one non-deterministic line, outside the golden
+        lines.append(f"- Engine: brainpick {update['current']} — {update['latest']} available:"
+                     f" {update['hint']}")
+    if whats_new is not None:  # spec/80 the release ledger: the second such line
+        lines.append(f"- What's new: {whats_new['hint']}")
 
     body = _REPORT_PREAMBLE + "\n\n" + "\n".join(lines) + "\n"
     stamp = sha256_hex(body.encode("utf-8"))[:8]
@@ -275,3 +310,21 @@ def apply_report_section(existing: str | None, block: str) -> str | None:
         return None
     end += len(REPORT_END_MARKER)
     return existing[:begin] + block + existing[end:]
+
+
+def report_block_owner(existing: str | None) -> str | None:
+    """The bundle a report block claims (spec/20): the value of its `- Bundle root:`
+    line. None when there is no block or it is still the freshly installed
+    placeholder (no claim yet — the first compile makes one)."""
+    if existing is None:
+        return None
+    begin = existing.find(REPORT_BEGIN_PREFIX)
+    if begin == -1:
+        return None
+    end = existing.find(REPORT_END_MARKER, begin)
+    if end == -1:
+        return None
+    for line in existing[begin:end].splitlines():
+        if line.startswith("- Bundle root: "):
+            return line[len("- Bundle root: "):].strip()
+    return None

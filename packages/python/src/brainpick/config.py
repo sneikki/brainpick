@@ -54,6 +54,7 @@ class ServeConfig:
     transports: list[str] = field(default_factory=lambda: ["streamable-http"])
     watch: bool = True
     writes: str = "guarded"
+    git: str = "off"    # off | status | sync | contribute | push — the sync tools (spec/100, spec/105)
     token: str = ""
     max_asset_bytes: int = 8388608  # 8 MiB — the POST /api/assets upload cap (spec/50)
 
@@ -61,6 +62,14 @@ class ServeConfig:
 @dataclass
 class ValidateConfig:
     henxels: str = "auto"
+
+
+@dataclass
+class UpdateConfig:
+    """[update] — the proactive new-version notice (spec/80). `check = false`
+    keeps an air-gapped or private machine off the registry for good."""
+
+    check: bool = True
 
 
 @dataclass
@@ -94,6 +103,17 @@ BRAIN_AUDIENCES = ("personal", "team", "public")
 
 
 @dataclass
+class HalfLifeConfig:
+    """[half_life] — the ranking factor that fades stale docs (spec/50, spec/80):
+    `default` days for the bundle (0 = nothing fades), `folders` a bundle-relative
+    folder → days table where the longest matching prefix wins; a doc's own
+    frontmatter `half_life` beats both."""
+
+    default: float = 0.0
+    folders: dict[str, float] = field(default_factory=dict)
+
+
+@dataclass
 class BrainConfig:
     """[brain] — the bundle declares itself a brain (spec/85): an opinionated OKF
     bundle that is an agent's memory. Absent section → a wiki, not a brain."""
@@ -102,6 +122,9 @@ class BrainConfig:
     origin: str = ""            # canonical git URL — a lookup key, never the identity ([bundle] id is)
     audience: str = "personal"  # personal | team | public — who this brain is written for
     readers: list[str] = field(default_factory=list)  # for team: the assumed readers
+    # spec/105: the pages a contributor reads first (bundle-relative) — carried as
+    # read_first on every brain_contribute; falls back to CONTRIBUTING.md / conventions
+    contributing: list[str] = field(default_factory=list)
 
     @property
     def is_brain(self) -> bool:
@@ -116,6 +139,7 @@ class EmbeddingConfig:
     dim: int = 0        # 0 = unknown; discovered from the first embedding response
     document_prefix: str = ""  # task prefix for indexed text (spec/30), e.g. "search_document: "
     query_prefix: str = ""     # task prefix for queries, e.g. "search_query: "
+    timeout: int = 1800  # whole seconds per batch — a slow backend is still a backend (spec/30)
 
 
 @dataclass
@@ -145,18 +169,39 @@ class Config:
     serve: ServeConfig = field(default_factory=ServeConfig)
     ui: UiConfig = field(default_factory=UiConfig)
     validate: ValidateConfig = field(default_factory=ValidateConfig)
+    update: UpdateConfig = field(default_factory=UpdateConfig)
     similarity_gaps: SimilarityGapsConfig = field(default_factory=SimilarityGapsConfig)
     brain: BrainConfig = field(default_factory=BrainConfig)
+    half_life: HalfLifeConfig = field(default_factory=HalfLifeConfig)
 
 
-_SECTIONS = ("bundle", "index", "modules", "serve", "ui", "validate", "similarity_gaps", "brain")
+_SECTIONS = ("bundle", "index", "modules", "serve", "ui", "validate", "update", "similarity_gaps",
+             "brain", "half_life")
 _MODEL_TABLES = ("embedding", "extraction")
 # [models.*] tables are nested and handled separately below.
 _KNOWN_TOP = {"spec", "models", *_SECTIONS}
 
 
+def _folders_table(value) -> dict[str, float]:
+    """`[half_life.folders]`: folder → days; non-numeric values are dropped, keys
+    lose any trailing slash (spec/80)."""
+    if not isinstance(value, dict):
+        return {}
+    table: dict[str, float] = {}
+    for key, days in value.items():
+        if isinstance(days, bool):
+            continue
+        try:
+            table[str(key).strip().strip("/")] = float(days)
+        except (TypeError, ValueError):
+            continue
+    return table
+
+
 def _coerce(current, value):
     """Nudge a TOML value toward the default's type; forgiving, never raising."""
+    if isinstance(current, dict):
+        return _folders_table(value)
     if isinstance(current, bool):
         if isinstance(value, bool):
             return value
@@ -179,6 +224,9 @@ def _coerce(current, value):
 
 
 def _from_env(current, raw: str):
+    if isinstance(current, dict):  # `folder=days,folder=days`
+        pairs = (part.partition("=") for part in raw.split(",") if "=" in part)
+        return _folders_table({k.strip(): v.strip() for k, _, v in pairs})
     if isinstance(current, bool):
         lowered = raw.strip().lower()
         if lowered in _TRUTHY:
@@ -250,9 +298,11 @@ def _warn_unknown(filename: str, data: dict, defaults: Config) -> None:
 
 def _read_layers(root: Path, defaults: Config) -> dict:
     data: dict = {}
+    found = False
     for path in (root / CONFIG_FILE, root / LOCAL_CONFIG_FILE):
         if not path.is_file():
             continue
+        found = True
         try:
             layer = tomllib.loads(path.read_text(encoding="utf-8"))
         except tomllib.TOMLDecodeError as error:
@@ -260,7 +310,34 @@ def _read_layers(root: Path, defaults: Config) -> dict:
             continue
         _warn_unknown(path.name, layer, defaults)
         data = _deep_merge(data, layer)
+    if not found:
+        _warn_misaimed_root(root)
     return data
+
+
+def _warn_misaimed_root(root: Path) -> None:
+    """spec/80: no config layer at `root`, but the parent's brainpick.toml declares
+    this very directory as its bundle — the user aimed --root at the bundle instead
+    of the config and is about to compile with defaults. Warn, never walk upward
+    (an intentional --root at a zero-config folder must stay silent)."""
+    root = root.resolve()
+    parent = root.parent
+    if parent == root:
+        return
+    parent_config = parent / CONFIG_FILE
+    if not parent_config.is_file():
+        return
+    try:
+        declared = tomllib.loads(parent_config.read_text(encoding="utf-8")).get("bundle", {}).get("root")
+    except tomllib.TOMLDecodeError:
+        return
+    if not isinstance(declared, str) or (parent / declared).resolve() != root:
+        return
+    warnings.warn(
+        f"no {CONFIG_FILE} at {root} — using defaults; {parent_config} declares this "
+        f"directory as its bundle root: did you mean --root {parent}?",
+        stacklevel=4,
+    )
 
 
 def resolve_graph_backend(config: Config) -> str:

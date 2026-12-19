@@ -1,14 +1,13 @@
 #!/usr/bin/env node
 /**
- * Sync the canonical Agent Skill into each engine's shipped copy.
+ * Sync the canonical Agent Skill into the Python engine's shipped copy.
  *
  * integrations/skill/SKILL.md  (the ONE source of truth)
  *   → packages/python/src/brainpick/_skill/SKILL.md   (pip package-data)
- *   → packages/node/skill/SKILL.md                     (npm `files`)
  *
- * Each engine resolves its shipped copy at runtime (installed wheels/tarballs
- * have no repo root); the parity tests in both engines assert the shipped copy
- * is byte-identical to this canonical. Run this after editing the canonical.
+ * The engine resolves its shipped copy at runtime (installed wheels have no
+ * repo root); the parity test asserts the shipped copy is byte-identical to
+ * this canonical. Run this after editing the canonical.
  */
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -24,7 +23,6 @@ if (!existsSync(canonical)) {
 
 const targets = [
   join(repo, 'packages', 'python', 'src', 'brainpick', '_skill', 'SKILL.md'),
-  join(repo, 'packages', 'node', 'skill', 'SKILL.md'),
 ];
 
 for (const target of targets) {

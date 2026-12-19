@@ -12,6 +12,7 @@ import { startDaemon } from "../src/daemon";
 import { loadUsers } from "../src/users";
 import { addBrain, clonedRepoDir, createRegistryStore, DEMO_BRAIN, loadRegistry } from "../src/registry";
 import type { Env } from "../src/paths";
+import { engineEnv } from "./testEngine";
 
 const dirs: string[] = [];
 const stops: Array<() => Promise<void>> = [];
@@ -27,7 +28,12 @@ function isolatedEnv(): Env {
   dirs.push(configDir, dataDir);
   // Hermetic by default: suppress the first-run demo seed so tests never reach
   // out to clone the public repo. The one seed test opts back in explicitly.
-  return { BRAINPICK_DAEMON_CONFIG_DIR: configDir, BRAINPICK_DAEMON_DATA_DIR: dataDir, BRAINPICK_NO_DEMO: "1" };
+  return {
+    ...engineEnv(),
+    BRAINPICK_DAEMON_CONFIG_DIR: configDir,
+    BRAINPICK_DAEMON_DATA_DIR: dataDir,
+    BRAINPICK_NO_DEMO: "1",
+  };
 }
 
 function makeBundle(): string {

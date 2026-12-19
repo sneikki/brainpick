@@ -10,11 +10,9 @@
  *   <out>/daemon/package.json          — packages/desktop's own (real
  *                                        version, real "dependencies")
  *   <out>/daemon/dist/                 — packages/desktop/dist, copied flat
- *   <out>/daemon/node_modules/         — `npm install --install-links` from
- *                                        package.json's own deps PLUS an
- *                                        explicit local path for `brainpick`
- *                                        (unpublished — the registry 404s on
- *                                        it, so it MUST be resolved locally)
+ *   <out>/daemon/node_modules/         — `npm install --omit=dev` from
+ *                                        package.json's own deps (the Python
+ *                                        `brainpick` CLI is resolved at runtime)
  *
  * Rust reads `daemon/dist/cli.js` (matching a real npm package's shape, so
  * version.ts's `../package.json` lookup — the SAME trick both engines use to
@@ -53,7 +51,6 @@ import {
 
 const APP_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const REPO_ROOT = join(APP_ROOT, "..", "..", "..");
-const NODE_PKG = join(REPO_ROOT, "packages", "node");
 const DESKTOP_PKG = join(REPO_ROOT, "packages", "desktop");
 
 function fail(message) {
@@ -74,9 +71,7 @@ function parseArgs(argv) {
 
 function verifyPrereqs() {
   const checks = [
-    [join(NODE_PKG, "dist", "cli.js"), "npm run build -w packages/node"],
     [join(DESKTOP_PKG, "dist", "cli.js"), "npm run build -w packages/desktop"],
-    [join(NODE_PKG, "static", "index.html"), "npm run build -w packages/webui && node scripts/sync-ui.mjs"],
   ];
   for (const [path, fix] of checks) {
     if (!existsSync(path)) fail(`missing ${path} — run first: ${fix} (from the repo root)`);
@@ -120,7 +115,7 @@ async function stageNodeRuntime(target, outDir) {
 }
 
 function stageDaemon(outDir) {
-  console.log("→ daemon (real node_modules, cli.js, engine, synced webui)…");
+  console.log("→ daemon (real node_modules, cli.js)…");
   const daemonOut = join(outDir, "daemon");
   rmSync(daemonOut, { recursive: true, force: true });
   mkdirSync(daemonOut, { recursive: true });
@@ -128,15 +123,9 @@ function stageDaemon(outDir) {
   cpSync(join(DESKTOP_PKG, "dist"), join(daemonOut, "dist"), { recursive: true });
   cpSync(join(DESKTOP_PKG, "package.json"), join(daemonOut, "package.json"));
 
-  // package.json's own "dependencies" already names `brainpick` — but it is
-  // NOT published (the registry 404s), so it must be handed the local path
-  // explicitly in the SAME install call or npm has nothing else to resolve
-  // it against. `--install-links` is required too: npm SYMLINKS a bare local
-  // directory path by default (workspace-style), which would leak this dev
-  // tree's absolute paths into the bundle instead of a real, portable copy.
   execFileSync(
     npmCommand(),
-    ["install", "--omit=dev", "--no-save", "--no-audit", "--no-fund", "--install-links", NODE_PKG],
+    ["install", "--omit=dev", "--no-save", "--no-audit", "--no-fund"],
     // SECOND FLIGHT: npmCommand() alone still hit `spawnSync npm.cmd EINVAL`
     // — Node's CVE-2024-27980 hardening refuses to spawn a .cmd/.bat at all
     // without an explicit shell. Safe here: staging paths never carry spaces
@@ -146,14 +135,12 @@ function stageDaemon(outDir) {
 
   const cli = join(daemonOut, "dist", "cli.js");
   if (!existsSync(cli)) fail(`expected ${cli} after staging — did packages/desktop's package.json regress?`);
-  const engine = join(daemonOut, "node_modules", "brainpick", "dist", "cli.js");
-  if (!existsSync(engine)) fail(`expected ${engine} — brainpick did not resolve to the LOCAL packages/node`);
-  console.log(`  ✓ ${cli}\n  ✓ ${engine}`);
+  console.log(`  ✓ ${cli}`);
 }
 
 /** Finds every "onnxruntime-node" package dir at any depth under `root`
  * (there can be more than one nested copy — e.g. @lancedb's own pinned
- * version AND packages/node's own @huggingface/transformers pin, at
+ * version AND a nested @huggingface/transformers pin, at
  * DIFFERENT versions with DIFFERENT N-API bin layouts), invoking
  * `onPackage(pkgDir)` for each. The shared discovery walk both
  * pruneOnnxBloat and its postcondition check consume. */

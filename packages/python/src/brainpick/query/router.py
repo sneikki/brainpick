@@ -2,8 +2,11 @@
 semantic when T2 is fresh, RRF fusion under auto, honest degradation markers."""
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Callable
 
+from brainpick.config import HalfLifeConfig
+from brainpick.query.half_life import fade
 from brainpick.query.keyword import search as keyword_search
 from brainpick.query.keyword import title_search
 
@@ -98,16 +101,20 @@ def run_search(
     link_graph: dict | None = None,
     terms: list[str] | None = None,
     situation: str | None = None,
+    half_life: HalfLifeConfig | None = None,
+    now: datetime | None = None,
 ) -> dict:
     """The spec/50 response body: {"hits", "used_modes", "degraded_from"}.
 
     Two inputs, two engines: `situation` alone goes to the semantic retriever, the
-    keyword retriever gets `terms` plus the situation (a legacy `query` goes to both). `semantic_fn(query, limit)` runs
-    the vector retriever; `graph_fn(query, limit)` runs the T3 entity-graph retriever
-    (present iff the export loaded). Callers wire them to query.vectors.semantic_search
-    and kg.graph_search. Any tier's trouble downgrades the answer with a marker, never
-    errors the call. Terms without a situation is a keyword search; a situation
-    without terms still runs both engines.
+    keyword retriever gets `terms` plus the situation (a legacy `query` goes to both).
+    `semantic_fn(query, limit)` runs the vector retriever; `graph_fn(query, limit)` runs
+    the T3 entity-graph retriever (present iff the export loaded). Callers wire them to
+    query.vectors.semantic_search and kg.graph_search. Any tier's trouble downgrades the
+    answer with a marker, never errors the call. Terms without a situation is a keyword
+    search; a situation without terms still runs both engines. `half_life` (spec/50
+    *Half-life*) fades every retriever's scores by document age before ranking and
+    fusion; `now` fixes the clock (tests, conformance).
     """
     resolved = resolve_mode(mode)
     t2_fresh = tiers.get("t2") == "fresh" and semantic_fn is not None
@@ -116,22 +123,30 @@ def run_search(
     # the keyword engine's fallback text when it has no terms of its own
     kw_or_sem = kw_query or sem_query
 
+    def faded(hits: list[dict]) -> list[dict]:
+        return fade(hits, records, half_life, now)
+
+    def keyword_hits_for(query: str) -> list[dict]:
+        # the fade re-ranks BEFORE the cut to limit, so a fresh page the raw BM25
+        # ranking left just outside the window can still make it in
+        return faded(keyword_search(records, query, limit=len(records)))[:limit]
+
     if resolved == "keyword":
-        return _body(keyword_search(records, kw_or_sem, limit=limit), ["keyword"], None)
+        return _body(keyword_hits_for(kw_or_sem), ["keyword"], None)
     if resolved == "graph":
         if t3_on:
-            return _body(graph_fn(sem_query or kw_query, limit), ["graph"], None)
+            return _body(faded(graph_fn(sem_query or kw_query, limit)), ["graph"], None)
         # T3 absent: degrade to a T1 link-walk over keyword hits (spec/40)
         from brainpick.kg import link_walk_search
 
-        hits = (link_walk_search(link_graph, records, kw_or_sem, limit) if link_graph
-                else keyword_search(records, kw_or_sem, limit=limit))
+        hits = (faded(link_walk_search(link_graph, records, kw_or_sem, limit)) if link_graph
+                else keyword_hits_for(kw_or_sem))
         return _body(hits, ["keyword"], "graph")
 
     semantic_hits: list[dict] | None = None
     if t2_fresh and sem_query:
         try:
-            semantic_hits = semantic_fn(sem_query, limit)
+            semantic_hits = faded(semantic_fn(sem_query, limit))
         except Exception:
             semantic_hits = None  # degrade below; T2 trouble must never error a search
 
@@ -142,16 +157,16 @@ def run_search(
 
     if resolved == "semantic":
         if semantic_hits is None:
-            return _body(keyword_search(records, sem_query or kw_query, limit=limit), ["keyword"], "semantic")
+            return _body(keyword_hits_for(sem_query or kw_query), ["keyword"], "semantic")
         return _body(ensure_titles(semantic_hits, title_hits, limit), ["semantic"], None)
 
     # auto: fuse whatever is available (spec/30: RRF k=60, dedupe by document).
     # The entity graph joins only for relation-shaped queries (spec/40).
-    rankings: dict[str, list[dict]] = {"keyword": keyword_search(records, kw_or_sem, limit=limit)}
+    rankings: dict[str, list[dict]] = {"keyword": keyword_hits_for(kw_or_sem)}
     if semantic_hits is not None:
         rankings["semantic"] = semantic_hits
     if t3_on and is_relational(sem_query or kw_query):
-        rankings["graph"] = graph_fn(sem_query or kw_query, limit)
+        rankings["graph"] = faded(graph_fn(sem_query or kw_query, limit))
 
     degraded_from = "semantic" if semantic_hits is None and sem_query else None
     if len(rankings) == 1:
