@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -789,8 +790,8 @@ def test_a_healed_brain_clears_itself(tmp_path):
     assert "unreadable" not in overview_payload(brain_set)
 
 
-@pytest.mark.skipif(getattr(os, "geteuid", lambda: 1)() == 0,
-                    reason="root bypasses filesystem permissions")
+@pytest.mark.skipif(sys.platform == "win32" or getattr(os, "geteuid", lambda: 1)() == 0,
+                    reason="Windows ACLs / root bypass POSIX chmod(0o000)")
 def test_permission_denied_implant_degrades_instead_of_raising(tmp_path):
     """Path.exists() reports False on EACCES, so a permission-denied bundle used to
     slip past the guard and raise PermissionError out of the whole set."""

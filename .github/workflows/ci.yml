@@ -17,6 +17,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with:
+          python-version: "3.12"
           enable-cache: true
       - name: sync
         working-directory: packages/python
@@ -46,6 +47,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with:
+          python-version: "3.12"
           enable-cache: true
       - name: sync with the offline-embeddings extra
         working-directory: packages/python
@@ -79,6 +81,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with:
+          python-version: "3.12"
           enable-cache: true
       # CI-1 (evidence: run 29125813729): the FIRST test failed — .hud-tiers
       # stuck on "t2 off" for the mock-embedder bundle (global-setup.ts writes
@@ -118,6 +121,8 @@ jobs:
       - run: npm ci
       - run: npx codumentation validate
       - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
       - name: henxels contract holds
         run: |
           uv tool install henxels

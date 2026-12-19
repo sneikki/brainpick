@@ -60,7 +60,7 @@ def test_absent_or_unknown_access_reads_as_read_write(tmp_path):
     registry = tmp_path / "brains.toml"
     root = copy_bundle(tmp_path, "kotiaurinko")
     registry.write_text(
-        f'[[brain]]\nid = "x"\nrepo = "{root}"\nbundle_path = ""\nport = 4750\n'
+        f'[[brain]]\nid = "x"\nrepo = "{root.as_posix()}"\nbundle_path = ""\nport = 4750\n'
         f'enabled = true\nhost = "127.0.0.1"\nalias = "a"\nrole = "implant"\naccess = "banana"\n',
         encoding="utf-8")
     brain_set = resolve_brain_set([], cwd=tmp_path, registry_path=registry)

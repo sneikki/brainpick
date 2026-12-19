@@ -5,8 +5,10 @@ the agent does not own is never written.
 Real git and a local bare "origin" throughout; the forge rungs use a fake `gh`.
 """
 import os
+from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -52,9 +54,17 @@ def proposals_home(tmp_path, monkeypatch):
 @pytest.fixture
 def no_forge(tmp_path, monkeypatch):
     """A PATH with git and nothing else — no gh, no tea."""
+    git_exe = Path(shutil.which("git"))
+    if sys.platform == "win32":
+        # git.exe on Windows needs its sibling runtime dir; C:\Program Files\Git\cmd holds
+        # git.exe without gh/tea. Fall back to a symlink preserving the .exe suffix.
+        git_dir = git_exe.parent
+        if not (git_dir / "gh.exe").exists() and not (git_dir / "tea.exe").exists():
+            monkeypatch.setenv("PATH", str(git_dir))
+            return git_dir
     bin_dir = tmp_path / "onlygit"
     bin_dir.mkdir()
-    (bin_dir / "git").symlink_to(shutil.which("git"))
+    (bin_dir / git_exe.name).symlink_to(git_exe)
     monkeypatch.setenv("PATH", str(bin_dir))
     return bin_dir
 
@@ -179,9 +189,13 @@ def test_contribute_requires_a_message_and_a_remote(tmp_path, proposals_home):
 def _fake_henxels(tmp_path, monkeypatch, code):
     bin_dir = tmp_path / "fakehenxels"
     bin_dir.mkdir()
-    exe = bin_dir / "henxels"
-    exe.write_text(f"#!/bin/sh\necho contract says no >&2\nexit {code}\n", encoding="utf-8")
-    exe.chmod(0o755)
+    if sys.platform == "win32":
+        exe = bin_dir / "henxels.cmd"
+        exe.write_text(f"@echo contract says no 1>&2\r\n@exit /b {code}\r\n", encoding="utf-8")
+    else:
+        exe = bin_dir / "henxels"
+        exe.write_text(f"#!/bin/sh\necho contract says no >&2\nexit {code}\n", encoding="utf-8")
+        exe.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
 
 
@@ -292,16 +306,35 @@ def test_submit_at_the_forge_rung_uses_gh(tmp_path, proposals_home, monkeypatch)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     log = tmp_path / "gh.log"
-    (bin_dir / "gh").write_text(
-        "#!/bin/sh\n"
-        f"echo \"$@\" >> {log}\n"
-        "case \"$1 $2\" in\n"
-        "  'auth status') exit 0;;\n"
-        f"  'repo fork') git remote add fork {fork}; exit 0;;\n"
-        "  'pr create') echo https://github.com/someone/implant/pull/12; exit 0;;\n"
-        "esac\nexit 1\n", encoding="utf-8")
-    (bin_dir / "gh").chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    if sys.platform == "win32":
+        helper = bin_dir / "gh_helper.py"
+        helper.write_text(
+            "import subprocess, sys\n"
+            f"with open({str(log)!r}, 'a', encoding='utf-8') as f:\n"
+            "    f.write(' '.join(sys.argv[1:]) + '\\n')\n"
+            "pair = ' '.join(sys.argv[1:3])\n"
+            "if pair == 'auth status':\n"
+            "    sys.exit(0)\n"
+            "if pair == 'repo fork':\n"
+            f"    subprocess.run(['git', 'remote', 'add', 'fork', {str(fork)!r}], check=True)\n"
+            "    sys.exit(0)\n"
+            "if pair == 'pr create':\n"
+            "    print('https://github.com/someone/implant/pull/12')\n"
+            "    sys.exit(0)\n"
+            "sys.exit(1)\n",
+            encoding="utf-8")
+        (bin_dir / "gh.cmd").write_text(f'@"{sys.executable}" "{helper}" %*\r\n', encoding="utf-8")
+    else:
+        (bin_dir / "gh").write_text(
+            "#!/bin/sh\n"
+            f"echo \"$@\" >> {log}\n"
+            "case \"$1 $2\" in\n"
+            "  'auth status') exit 0;;\n"
+            f"  'repo fork') git remote add fork {fork}; exit 0;;\n"
+            "  'pr create') echo https://github.com/someone/implant/pull/12; exit 0;;\n"
+            "esac\nexit 1\n", encoding="utf-8")
+        (bin_dir / "gh").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
 
     result = submit(state_for(mirror), "uusi-kivi", title="Fix", body="Because.")
     assert result["ok"] is True and result["rung"] == "forge-cli", result
