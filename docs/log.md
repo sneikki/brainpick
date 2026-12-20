@@ -1,5 +1,11 @@
 # Update log
 
+## 2026-12-20
+
+- Fixed: `brain_write` `add_entry` accepted several entries in one call (spec/70).
+  A later column-0 `* ` line is now refused with an instruction and nothing is
+  written; indented `  * ` continuation bullets stay legal.
+
 ## 2026-12-19
 
 - Synced upstream v0.8.8 into `sneikki/brainpick`.
